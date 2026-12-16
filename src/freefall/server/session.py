@@ -560,6 +560,8 @@ class Session:
                                     ).strip()[:140]
                                     if failed:
                                         msg = f"任务「{nxt.title[:40]}」没有完全成功。"
+                                    elif (nxt.mode or self.mode) == "dry-run":
+                                        msg = f"当前是演练模式，没有实际执行「{nxt.title[:40]}」。"
                                     elif outcome_note:
                                         msg = f"任务「{nxt.title[:40]}」已完成，结果：{outcome_note}。"
                                     else:

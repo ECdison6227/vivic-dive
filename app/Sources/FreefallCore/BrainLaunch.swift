@@ -53,7 +53,7 @@ public enum BrainLaunch {
         Provider(name: "DashScope", vendor: "dashscope", keyAccount: "DASHSCOPE_API_KEY",
                  defaultModel: "qwen3-vl-plus", keyHint: "Alibaba Cloud Bailian / DashScope API key"),
         Provider(name: "OpenAI-Compatible", vendor: "openai-compatible", keyAccount: "OPENAI_COMPATIBLE_API_KEY",
-                 defaultModel: "kimi-k3.1-pro", keyHint: "Custom OpenAI-compatible gateway URL + API key"),
+                 defaultModel: "qwen4-max", keyHint: "Custom OpenAI-compatible gateway URL + API key"),
         Provider(name: "Local", vendor: "ollama", keyAccount: nil,
                  defaultModel: "qwen2.5vl:7b", keyHint: "Runs on this Mac with Ollama, no key needed"),
         Provider(name: ChatGPTPlan.providerName, vendor: "chatgpt", keyAccount: nil,

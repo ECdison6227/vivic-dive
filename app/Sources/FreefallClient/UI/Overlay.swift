@@ -40,6 +40,14 @@ struct PillFrameKey: PreferenceKey {
     }
 }
 
+struct CloudFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .null
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let n = nextValue()
+        if !n.isNull { value = n }
+    }
+}
+
 /// Everything drawn on one screen: ink, trail, ripple, buddy, bubble, pill.
 struct OverlayRootView: View {
     @ObservedObject var model: BuddyModel
@@ -75,15 +83,21 @@ struct OverlayRootView: View {
             .frame(width: size.width, height: size.height)
             .allowsHitTesting(false)
 
-            // THE ONLY TOP PRESENCE: Expressive official Vivic Cloud centered beneath the menu bar (hidden when idle)
-            if isPrimary && isLiveActive {
+            // Clickable top Vivic Cloud beneath the menu bar: calm subtle presence when idle, expressive when active.
+            if isPrimary && (isLiveActive || model.visible) {
                 PresenceDotView(
                     phase: model.auraPhase,
                     micLevel: model.micLevel,
                     speakerLevel: model.speakerLevel,
                     time: pose.time,
-                    active: isLiveActive
+                    active: true
                 )
+                .opacity(isLiveActive ? 1.0 : 0.78)
+                .contentShape(Rectangle().inset(by: -8))
+                .onTapGesture { model.onCloudTap?() }
+                .background(GeometryReader { g in
+                    Color.clear.preference(key: CloudFrameKey.self, value: g.frame(in: .named("overlay")))
+                })
                 .position(x: size.width / 2, y: 40)
             }
 
@@ -168,6 +182,9 @@ struct OverlayRootView: View {
         .frame(width: size.width, height: size.height)
         .onPreferenceChange(PillFrameKey.self) { r in
             model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
+        }
+        .onPreferenceChange(CloudFrameKey.self) { r in
+            model.cloudRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
         }
         .accessibilityHidden(model.confirm == nil)
     }
@@ -334,14 +351,15 @@ public final class OverlayController {
         let pointer = Displays.pointer
         model.advance(pointer: pointer)
         drawing.step(pointer: pointer, now: model.pose.time)
-        // Clicks pass through except over a pill.
+        // Clicks pass through except over a pill or the top Vivic cloud.
         let pill = model.pillRect?.insetBy(dx: -2, dy: -2)
-        // The pill takes clicks once the pointer reaches it, so drive mode
-        // treats it as a window on top even while the panel lets clicks through.
-        OwnWindows.setTakingClicks(pill.map { [$0] } ?? [])
-        let overPill = pill?.contains(pointer) ?? false
-        for p in panels where p.ignoresMouseEvents == overPill {
-            p.ignoresMouseEvents = !overPill
+        let cloud = model.cloudRect?.insetBy(dx: -6, dy: -6)
+        let hitRects = [pill, cloud].compactMap { $0 }
+        // Interactive regions take clicks once the pointer reaches them.
+        OwnWindows.setTakingClicks(hitRects)
+        let overHit = hitRects.contains { $0.contains(pointer) }
+        for p in panels where p.ignoresMouseEvents == overHit {
+            p.ignoresMouseEvents = !overHit
         }
     }
 }

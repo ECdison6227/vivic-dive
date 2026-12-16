@@ -151,16 +151,32 @@ class VivicLiveBackend:
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
 
-        self._ws = await asyncio.wait_for(
-            websockets.connect(
-                url,
-                additional_headers=headers or None,
-                max_size=4 << 20,
-                compression=None,
-                proxy=ws_proxy(url),
-            ),
-            timeout=self.connect_timeout_s,
-        )
+        proxy = ws_proxy(url)
+        try:
+            self._ws = await asyncio.wait_for(
+                websockets.connect(
+                    url,
+                    additional_headers=headers or None,
+                    max_size=4 << 20,
+                    compression=None,
+                    proxy=proxy,
+                ),
+                timeout=self.connect_timeout_s,
+            )
+        except Exception:
+            if proxy is None:
+                raise
+            # Local VPN/Clash proxy may reject domestic/custom WS endpoints: retry once direct.
+            self._ws = await asyncio.wait_for(
+                websockets.connect(
+                    url,
+                    additional_headers=headers or None,
+                    max_size=4 << 20,
+                    compression=None,
+                    proxy=None,
+                ),
+                timeout=self.connect_timeout_s,
+            )
         self._connected_at = time.monotonic()
         self._last_send_at = self._connected_at
 

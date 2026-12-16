@@ -15,11 +15,11 @@ from .base import ProviderError, StreamTiming
 DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
 USER_AGENT = "freefall/0.1"
 
-# base URL -> (event loop, pooled client). An httpx.AsyncClient belongs to
+# (base URL, direct) -> (event loop, pooled client). An httpx.AsyncClient belongs to
 # the loop that first used it (its pool holds loop-owned sockets and locks),
 # so a client from a finished loop must never be handed to the next one: the
 # CLI runs several asyncio.run() blocks in one process.
-_clients: dict[str, tuple[asyncio.AbstractEventLoop, httpx.AsyncClient]] = {}
+_clients: dict[tuple[str, bool], tuple[asyncio.AbstractEventLoop, httpx.AsyncClient]] = {}
 
 
 def _origin(url: str) -> str:
@@ -28,18 +28,20 @@ def _origin(url: str) -> str:
     return f"{target.scheme}://{target.netloc.decode('ascii')}"
 
 
-def client(base_url: str = "") -> httpx.AsyncClient:
+def client(base_url: str = "", *, direct: bool = False) -> httpx.AsyncClient:
     """One pooled client per base URL and event loop so TLS sessions are reused."""
     loop = asyncio.get_running_loop()
-    entry = _clients.get(base_url)
+    key = (base_url, direct)
+    entry = _clients.get(key)
     if entry is None or entry[0] is not loop or entry[1].is_closed:
         # Match doctor: a local model should not require NO_PROXY to be reachable.
+        use_env = (not direct) and (not _is_loopback(httpx.URL(base_url).host))
         c = httpx.AsyncClient(
             timeout=DEFAULT_TIMEOUT,
             headers={"user-agent": USER_AGENT},
-            trust_env=not _is_loopback(httpx.URL(base_url).host),
+            trust_env=use_env,
         )
-        _clients[base_url] = (loop, c)
+        _clients[key] = (loop, c)
     else:
         c = entry[1]
     return c
@@ -99,43 +101,69 @@ async def sse_json(
     timing: StreamTiming | None = None,
     base_url: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
-    """POST `payload` and yield each SSE `data:` JSON object as it arrives."""
-    c = client(base_url or _origin(url))
-    async with c.stream("POST", url, headers=headers, json=payload) as resp:
-        if timing:
-            timing.mark_headers()
-        if resp.status_code >= 400:
-            body = await resp.aread()
-            raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(body)}")
-        pending: list[str] = []
-        async for data in _sse_data(resp):
-            if data is None:
-                if not pending:
-                    continue
-                raw = "\n".join(pending)
-                pending.clear()
-            elif pending:
-                pending.append(data)
-                continue
-            else:
-                # Some compatible servers omit separators between complete objects.
-                raw = data
-            try:
-                event = json.loads(raw)
-            except json.JSONDecodeError as exc:
-                # Only an incomplete first line can continue after a newline.
-                if data is not None and exc.pos == len(raw):
-                    pending.append(data)
-                continue
-            if isinstance(event, dict):
-                yield event
+    """POST `payload` and yield each SSE `data:` JSON object as it arrives.
+
+    If a system HTTP proxy fails to connect (common on machines running local VPN/Clash
+    proxies against domestic or custom gateways), retries once with a direct connection.
+    """
+    pool_key = base_url or _origin(url)
+    attempts = (False, True) if not _is_loopback(httpx.URL(pool_key).host) else (False,)
+    for idx, direct in enumerate(attempts):
+        c = client(pool_key, direct=direct)
+        yielded = False
+        try:
+            async with c.stream("POST", url, headers=headers, json=payload) as resp:
+                if timing:
+                    timing.mark_headers()
+                if resp.status_code >= 400:
+                    body = await resp.aread()
+                    raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(body)}")
+                pending: list[str] = []
+                async for data in _sse_data(resp):
+                    if data is None:
+                        if not pending:
+                            continue
+                        raw = "\n".join(pending)
+                        pending.clear()
+                    elif pending:
+                        pending.append(data)
+                        continue
+                    else:
+                        # Some compatible servers omit separators between complete objects.
+                        raw = data
+                    try:
+                        event = json.loads(raw)
+                    except json.JSONDecodeError as exc:
+                        # Only an incomplete first line can continue after a newline.
+                        if data is not None and exc.pos == len(raw):
+                            pending.append(data)
+                        continue
+                    if isinstance(event, dict):
+                        yielded = True
+                        yield event
+                return
+        except (httpx.ProxyError, httpx.ConnectError):
+            if yielded or idx + 1 >= len(attempts):
+                raise
 
 
 async def post_json(
     url: str, *, headers: dict[str, str], payload: dict[str, Any], base_url: str = "", timeout: float | None = None
 ) -> dict[str, Any]:
-    c = client(base_url or _origin(url))
-    resp = await c.post(url, headers=headers, json=payload, timeout=timeout or DEFAULT_TIMEOUT)
-    if resp.status_code >= 400:
-        raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(resp.content)}")
-    return resp.json()
+    pool_key = base_url or _origin(url)
+    attempts = (False, True) if not _is_loopback(httpx.URL(pool_key).host) else (False,)
+    last_exc: Exception | None = None
+    for idx, direct in enumerate(attempts):
+        c = client(pool_key, direct=direct)
+        try:
+            resp = await c.post(url, headers=headers, json=payload, timeout=timeout or DEFAULT_TIMEOUT)
+            if resp.status_code >= 400:
+                raise ProviderError(
+                    f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(resp.content)}"
+                )
+            return resp.json()
+        except (httpx.ProxyError, httpx.ConnectError) as exc:
+            last_exc = exc
+            if idx + 1 >= len(attempts):
+                raise
+    raise last_exc or ProviderError("request failed")

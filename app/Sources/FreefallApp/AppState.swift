@@ -156,6 +156,7 @@ final class AppState: ObservableObject {
     @Published var provider: String { didSet { defaults.set(provider, forKey: "provider") } }
     @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
     @Published var openaiCompatibleBaseURL: String { didSet { defaults.set(openaiCompatibleBaseURL, forKey: "openaiCompatibleBaseURL") } }
+    @Published var vivicVoiceURL: String { didSet { defaults.set(vivicVoiceURL, forKey: "vivicVoiceURL") } }
     @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Freefall never asks. Sent to the brain in session.create.
@@ -418,17 +419,18 @@ final class AppState: ObservableObject {
         } else {
             companion = CompanionSettings.load(from: d)
         }
-        mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
+        mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .drive
         brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
-        provider = d.string(forKey: "provider") ?? "OpenAI"
-        model = d.string(forKey: "model") ?? "gpt-6-luna"
+        provider = d.string(forKey: "provider") ?? "OpenAI-Compatible"
+        model = d.string(forKey: "model") ?? "qwen4-max"
         openaiCompatibleBaseURL = d.string(forKey: "openaiCompatibleBaseURL") ?? ""
-        driveConsent = d.bool(forKey: "driveConsent")
+        vivicVoiceURL = d.string(forKey: "vivicVoiceURL") ?? "wss://edsionc.top/duplex/v1/realtime"
+        driveConsent = d.object(forKey: "driveConsent") as? Bool ?? true
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
-        followCursor = d.object(forKey: "followCursor") as? Bool ?? true
+        followCursor = d.object(forKey: "followCursor") as? Bool ?? false
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeFreefall = d.bool(forKey: "seeFreefall")
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
@@ -675,10 +677,62 @@ final class AppState: ObservableObject {
     lazy var ensureBrain: (String, @escaping (BrainProcess.Outcome) -> Void) -> Void = { [unowned self] url, done in
         let accounts = self.keyAccountsForBrain
         let read = self.brainKeys
+        var extraEnv: [String: String] = [:]
         let customURL = self.openaiCompatibleBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let extraEnv: [String: String] = customURL.isEmpty ? [:] : ["FREEFALL_OPENAI_COMPATIBLE_BASE_URL": customURL]
+        if !customURL.isEmpty { extraEnv["FREEFALL_OPENAI_COMPATIBLE_BASE_URL"] = customURL }
+        let voiceURL = self.vivicVoiceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !voiceURL.isEmpty { extraEnv["VIVIC_VOICE_URL"] = voiceURL }
         self.brain.ensure(brainURL: url, providerSpec: self.providerSpec, arguments: self.brainArguments,
                           extraEnv: extraEnv, keys: { read(accounts) }, done: done)
+    }
+
+    /// Single-step save for the minimal Skydive-style settings page (Vision URL+Key, Voice URL+Key).
+    func saveSimpleConnection(
+        visionURL: String,
+        visionModel: String,
+        visionKey: String?,
+        voiceURL: String,
+        voiceKey: String?
+    ) -> Bool {
+        let cleanVisionURL = visionURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanModel = visionModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanVoiceURL = voiceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if let vk = visionKey?.trimmingCharacters(in: .whitespacesAndNewlines), !vk.isEmpty {
+            guard KeychainStore.save(vk, account: "OPENAI_COMPATIBLE_API_KEY") else { return false }
+            AppState.keyPresence.clear()
+        }
+        if let ak = voiceKey?.trimmingCharacters(in: .whitespacesAndNewlines), !ak.isEmpty {
+            guard KeychainStore.save(ak, account: "VIVIC_VOICE_KEY") else { return false }
+            AppState.keyPresence.clear()
+        }
+
+        provider = "OpenAI-Compatible"
+        model = cleanModel.isEmpty ? "qwen4-max" : cleanModel
+        openaiCompatibleBaseURL = cleanVisionURL
+        vivicVoiceURL = cleanVoiceURL.isEmpty ? "wss://edsionc.top/duplex/v1/realtime" : cleanVoiceURL
+        driveConsent = true
+        mode = .drive
+        onboarded = true
+        // Explicit Save & Connect acknowledges data routing to the configured endpoints.
+        consent.accept(recipients(includeLive: true))
+        needsDisclosure = false
+        if brain.running {
+            brainSettingsChanged()
+        } else {
+            connect()
+        }
+        return true
+    }
+
+    /// True when the user still needs to fill in the Vision URL or API Key.
+    var needsSimpleSetup: Bool {
+        if provider == "OpenAI-Compatible" {
+            let urlEmpty = openaiCompatibleBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let keyMissing = !keyIsSaved("OPENAI_COMPATIBLE_API_KEY")
+            return urlEmpty || keyMissing
+        }
+        return missingKey != nil
     }
 
     /// No session can open (the brain did not start, for example after a
@@ -789,7 +843,13 @@ final class AppState: ObservableObject {
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
-            self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
+            if let err = l.error, !err.isEmpty {
+                self.liveDetail = err
+            } else if l.on {
+                self.liveDetail = "已连接 · 直接说话，随时打断"
+            } else {
+                self.liveDetail = nil
+            }
             if !l.on && self.live { self.endLive(notify: false) }
         }
         s.events.say = { [weak self] text in

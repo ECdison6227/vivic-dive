@@ -2,585 +2,296 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// Settings: 700 x 520, sidebar + grouped forms.
+/// Skydive-style single-page connection settings:
+/// Just Vision (URL + Model + API Key), Voice (URL + API Key), and quiet permission status.
 struct SettingsView: View {
-    enum Pane: String, CaseIterable, Identifiable {
-        case general = "General", voice = "Voice", models = "Models", safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
-        var id: String { rawValue }
-        var icon: (String, Color) {
-            switch self {
-            case .general: return ("gearshape.fill", .gray)
-            case .voice: return ("mic.fill", P.canopy)
-            case .models: return ("cpu", P.sky)
-            case .safety: return ("shield.fill", P.hold)
-            case .shortcuts: return ("command", .gray)
-            case .privacy: return ("lock.fill", P.landed)
-            case .about: return ("info", .gray)
-            }
-        }
-    }
-
     @ObservedObject var state: AppState
-    @ViewState var pane: Pane? = .general
-    @StateObject var mic = MicrophonePermission()
-    @StateObject var appNotes = AppNotesModel()
-    @ViewState var noteApp = ""
-    @ViewState var noteText = ""
-    /// The app whose notes Remove is about to delete (asks first).
-    @ViewState var removeNotesApp: String?
+    var onDone: () -> Void = {}
 
-    var body: some View {
-        NavigationSplitView {
-            List(Pane.allCases, selection: $pane) { p in
-                Label {
-                    Text(p.rawValue).font(T.body)
-                } icon: {
-                    Image(systemName: p.icon.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 20, height: 20)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(p.icon.1.opacity(0.85)))
-                }
-                .tag(p)
-            }
-            .navigationSplitViewColumnWidth(170)
-        } detail: {
-            Group {
-                switch pane ?? .general {
-                case .general: general
-                case .models: models
-                case .safety: safety
-                case .privacy: privacy
-                case .shortcuts: shortcuts
-                case .voice: voice
-                case .about: about
-                }
-            }
-            .formStyle(.grouped)
-            .toggleStyle(CanopySwitch())
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Text((pane ?? .general).rawValue).font(T.title).foregroundStyle(P.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20).padding(.top, 14)
-            }
-        }
-        .tint(P.canopy)
-        .frame(width: 700, height: 520)
-    }
+    @StateObject private var perms = PermissionsModel()
+    @StateObject private var mic = MicrophonePermission()
 
-    var general: some View {
-        Form {
-            Section(header: FormHeader("Behaviour")) {
-                LabeledContent("Input mode") {
-                    ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).frame(width: 320)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("Speed").accessibilityHidden(true)
-                        Spacer()
-                        Text("Careful").font(T.caption).foregroundStyle(P.ink3)
-                        Slider(value: $state.speed, in: 0...1, step: 0.5).frame(width: 150)
-                            .accessibilityLabel("Speed")
-                        Text("Fast").font(T.caption).foregroundStyle(P.ink3)
-                    }
-                    Text("Careful waits for the screen to settle after every step.").font(T.callout).foregroundStyle(P.ink2)
-                }
-                Toggle("Show the buddy", isOn: $state.showBuddy)
-                Toggle("Follow my cursor when idle", isOn: $state.followCursor)
-                Toggle("启用屏幕右侧文件中转站（拖文件自动弹出）", isOn: $state.hubEnabled)
-            }
-            Section(header: FormHeader("屏幕四周流光效")) {
-                Picker("光效强度", selection: $state.auraIntensity) {
-                    ForEach(AuraIntensity.allCases, id: \.self) { level in
-                        Text(level.label).tag(level)
-                    }
-                }
-                .pickerStyle(.segmented)
-                LabeledContent("状态演示") {
-                    Button("预览光效") { state.previewScreenAura() }
-                }
-                Text("在聆听、思考、操作与语音回复时沿屏幕边缘呈现克制的流光提示，自动排除在录屏之外，且支持无障碍减弱动态效果。")
-                    .font(T.callout).foregroundStyle(P.ink2)
-            }
-            Section(header: FormHeader("Drawing on screen")) {
-                Toggle(isOn: $state.drawingOn) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Let Freefall draw on my screen")
-                        Text("Boxes, arrows, numbered steps, notes and written answers. Esc clears them; click one to dismiss it.")
-                            .font(T.callout).foregroundStyle(P.ink2)
-                    }
-                }
-                Toggle(isOn: $state.drawingsVisible) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Let the model see its drawings")
-                        Text("On: the drawings are in the screenshots, so the model can check where it drew. Private mode never includes them.")
-                            .font(T.callout).foregroundStyle(P.ink2)
-                    }
-                }
-                Picker("Pointer speed", selection: $state.cursorSpeed) {
-                    Text("Slow").tag(Theme.Buddy.Speed.slow)
-                    Text("Normal").tag(Theme.Buddy.Speed.normal)
-                    Text("Fast").tag(Theme.Buddy.Speed.fast)
-                }
-                .pickerStyle(.segmented)
-            }
-            startupSection
-            safetySection
-            brainSection
-            Section(header: FormHeader("Setup")) {
-                LabeledContent("Onboarding") {
-                    Button("Run onboarding again") { state.runOnboarding() }
-                        .accessibilityHint("Opens the first-run setup from the start. Your settings and consent stay.")
-                }
-            }
-        }
-    }
+    @ViewState private var visionURL = ""
+    @ViewState private var visionModel = ""
+    @ViewState private var visionKey = ""
+    @ViewState private var replacingVisionKey = false
 
-    var safetySection: some View {
-        Section(header: FormHeader("Safety")) {
-            Toggle(isOn: $state.confirmRisky) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Ask before sending, deleting, paying or entering a password")
-                    Text("Everything else runs without asking. Off: Freefall never asks.").font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            Stepper(value: $state.countdown, in: 1...10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack { Text("Countdown"); Spacer(); Text("\(state.countdown) s").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
-                    Text("How long a confirmation waits. If you don't choose Now, Freefall does not do it.").font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            Toggle(isOn: $state.driveConsent) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Allow Drive mode")
-                    Text("Drive uses your real mouse and keyboard. Press Esc twice to stop.").font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            LabeledContent("Stop") { Text("Esc twice, always on").foregroundStyle(P.ink2) }
-            VStack(alignment: .leading, spacing: 4) {
-                Picker("Pointer tolerance", selection: $state.pointerTolerance) {
-                    ForEach(PointerTolerance.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Text(state.pointerTolerance.note + " Used in Drive and Dry-run.").font(T.callout).foregroundStyle(P.ink2)
-            }
-        }
-    }
+    @ViewState private var voiceURL = ""
+    @ViewState private var voiceKey = ""
+    @ViewState private var replacingVoiceKey = false
 
-    var brainSection: some View {
-        Section(header: FormHeader("Brain")) {
-            LabeledContent("Brain") {
-                HStack(spacing: 8) {
-                    statusDot
-                    TextField("", text: $state.brainURL).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 230)
-                    if case .unreachable = state.status { Button("Retry") { state.connect() } }
-                }
-            }
-            if let note = state.brainNote {
-                Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
-            }
-            Toggle(isOn: $state.autoStartBrain) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Start the brain automatically")
-                    Text("When nothing answers at a local brain URL, Freefall starts one with your model and keys.")
-                        .font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            LabeledContent("Provider and model") {
-                HStack {
-                    Picker("", selection: Binding(get: { state.provider }, set: { name in
-                        state.provider = name
-                        state.model = BrainLaunch.provider(named: name).defaultModel
-                        state.brainSettingsChanged()
-                    })) {
-                        ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 135)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 145)
-                        .onSubmit { state.brainSettingsChanged() }
-                }
-            }
-            if state.provider == "OpenAI-Compatible" {
-                LabeledContent("Base URL") {
-                    HStack {
-                        TextField("https://your-gateway.example/v1", text: $state.openaiCompatibleBaseURL)
-                            .font(T.mono).textFieldStyle(.roundedBorder).frame(width: 220)
-                            .onSubmit { state.brainSettingsChanged() }
-                        Button("Apply") { state.brainSettingsChanged() }
-                    }
-                }
-                Text("填入兼容 OpenAI 接口的网关地址（如 https://api.example.com/v1），并在下方 API keys 填写 OPENAI_COMPATIBLE_API_KEY。")
-                    .font(T.callout).foregroundStyle(P.ink2)
-            }
-            ChatGPTPlanRow(state: state)
-        }
-    }
+    @ViewState private var savedNote: String?
+    @ViewState private var errorNote: String?
 
-    var statusDot: some View {
-        let (text, color): (String, Color) = {
-            switch state.status {
-            case .connected: return ("Connected", P.landed)
-            case .connecting: return ("Connecting", P.hold)
-            case .unreachable: return ("Not reachable", P.cutaway)
-            case .off: return ("Not connected", P.ink3)
-            }
-        }()
-        return HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(text).font(T.caption).foregroundStyle(P.ink2)
-        }
-    }
-
-    @ViewState var keyDraft = KeychainDraft()
-    @ViewState var keyAccount = "OPENAI_API_KEY"
-
-    var models: some View {
-        Form {
-            brainSection
-            Section(header: FormHeader("API keys")) {
-                Picker("Key", selection: $keyAccount) {
-                    ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
-                }
-                .onChange(of: keyAccount) { _, _ in
-                    keyDraft = KeychainDraft()
-                }
-                if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
-                    LabeledContent("Saved in Keychain") {
-                        Button("Replace") { keyDraft.beginReplacement() }
-                    }
-                } else {
-                    HStack {
-                        SecureField("Paste the key", text: $keyDraft.value)
-                        Button("Save") {
-                            if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
-                                state.keySaved(account: keyAccount)
-                            }
-                        }.disabled(!keyDraft.canSave)
-                    }
-                }
-                if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
-                Text("Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
-                    .font(T.callout).foregroundStyle(P.ink2)
-            }
-        }
-    }
-
-    var safety: some View { Form { safetySection } }
-
-    var privacy: some View {
-        Form {
-            Section(header: FormHeader("What leaves your Mac")) {
-                Picker("Share", selection: $state.captureMode) {
-                    Text("Whole screen").tag(CaptureMode.screen)
-                    Text("Private mode: one app").tag(CaptureMode.app)
-                }
-                if state.captureMode == .app {
-                    Picker("App to share", selection: $state.privateApp) {
-                        Text("Pick an app").tag("")
-                        ForEach(Self.appChoices(state.privateApp), id: \.self) { Text($0).tag($0) }
-                    }
-                }
-                Text(state.sendingText + ".").font(T.callout).foregroundStyle(P.ink2)
-                Text(state.captureMode == .screen
-                     ? "Every window on the display you are using streams to the model while Freefall runs, plus your voice and the text of the app you are using."
-                     : "Only that app's windows are sent; everything else is blacked out, and Freefall reads and acts in that app only.")
-                    .font(T.callout).foregroundStyle(P.ink2)
-                if state.companion.memoryEnabled {
-                    Text(state.shownRecipients.isEmpty ? Disclosure.memoryLocal : Disclosure.memorySent)
-                        .font(T.callout).foregroundStyle(P.ink2)
-                }
-                if appNotes.answer.enabled, !appNotes.answer.apps.isEmpty {
-                    Text(Disclosure.appNotesLine(recipient: state.notesRecipient))
-                        .font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            Section(header: FormHeader("What the model sees")) {
-                Toggle("Let the model see Freefall", isOn: $state.letModelSeeFreefall)
-                Text("Off: the buddy, pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
-            }
-            memorySection
-            appNotesSection
-            Section(header: FormHeader("Permissions")) {
-                permissionRow("Screen Recording", CGPreflightScreenCaptureAccess()) {
-                    PermissionsModel.open("Privacy_ScreenCapture")
-                }
-                permissionRow("Accessibility", AXIsProcessTrusted()) {
-                    PermissionsModel.open("Privacy_Accessibility")
-                }
-                permissionRow("Microphone", mic.status == .authorized,
-                              button: mic.status == .notDetermined ? "Allow" : "Open") {
-                    Task { await mic.resolve { PermissionsModel.open("Privacy_Microphone") } }
-                }
-                .disabled(mic.requesting)
-                .onAppear { mic.refresh() }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    mic.refresh()
-                }
-            }
-        }
-    }
-
-    /// Running apps for the Private mode picker, keeping the saved one listed.
     static func appChoices(_ saved: String) -> [String] {
         var apps = AppState.shareableApps()
         if !saved.isEmpty, !apps.contains(saved) { apps.insert(saved, at: 0) }
         return apps
     }
 
-    func permissionRow(_ name: String, _ ok: Bool, button: String = "Open", action: @escaping () -> Void) -> some View {
-        LabeledContent(name) {
+    private var hasVisionKey: Bool { KeychainStore.has(account: "OPENAI_COMPATIBLE_API_KEY") }
+    private var hasVoiceKey: Bool { KeychainStore.has(account: "VIVIC_VOICE_KEY") }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                header
+                visionCard
+                voiceCard
+                preferencesCard
+                permissionsRow
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 26)
+            .padding(.bottom, 16)
+
+            Divider().overlay(P.hairline)
+
+            actionBar
+                .padding(.horizontal, 22)
+                .padding(.vertical, 12)
+        }
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(P.surface)
+        .tint(P.canopy)
+        .onAppear {
+            visionURL = state.openaiCompatibleBaseURL
+            visionModel = state.model.isEmpty ? "qwen4-max" : state.model
+            voiceURL = state.vivicVoiceURL.isEmpty ? "wss://edsionc.top/duplex/v1/realtime" : state.vivicVoiceURL
+            perms.poll()
+            mic.refresh()
+        }
+        .onDisappear {
+            perms.stopPolling()
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                VivicCloudShape()
+                    .fill(VivicBrandStyle.primaryGradient)
+                    .frame(width: 26, height: 18)
+                VivicCloudShape()
+                    .fill(VivicBrandStyle.innerBloom)
+                    .frame(width: 26, height: 18)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Vivic Dive 连接设置")
+                    .font(T.title)
+                    .foregroundStyle(P.ink)
+                Text("填好视觉模型与语音的接口地址和密钥，点保存就能直接用。")
+                    .font(T.callout)
+                    .foregroundStyle(P.ink2)
+            }
+            Spacer()
+        }
+    }
+
+    // MARK: - Vision Model Card
+
+    private var visionCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("视觉模型（看屏与操作）")
+                .font(T.headline)
+                .foregroundStyle(P.ink)
+
+            fieldRow(label: "接口地址") {
+                TextField("https://api.edsionc.top/v1", text: $visionURL)
+                    .font(T.mono)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            fieldRow(label: "模型名称") {
+                TextField("qwen4-max", text: $visionModel)
+                    .font(T.mono)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            fieldRow(label: "API Key") {
+                if hasVisionKey && !replacingVisionKey {
+                    HStack {
+                        Label("已保存在系统钥匙串", systemImage: "checkmark.circle.fill")
+                            .font(T.callout)
+                            .foregroundStyle(P.landed)
+                        Spacer()
+                        Button("更换") { replacingVisionKey = true }
+                            .buttonStyle(LinkButton())
+                    }
+                } else {
+                    SecureField("粘贴视觉模型 API Key", text: $visionKey)
+                        .font(T.mono)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+
+            Text("兼容任意 OpenAI 接口格式（如自建网关、百炼等）；模型推荐 qwen4-max 或 qwen3-vl-plus。")
+                .font(T.caption)
+                .foregroundStyle(P.ink3)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(P.hairline, lineWidth: 0.5))
+    }
+
+    // MARK: - Voice Engine Card
+
+    private var voiceCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok ? P.landed : P.ink3)
-                Button(button, action: action)
+                Text("全双工语音（Vivic Live）")
+                    .font(T.headline)
+                    .foregroundStyle(P.ink)
+                Spacer()
+                Text("选填")
+                    .font(T.caption)
+                    .foregroundStyle(P.ink3)
             }
+
+            fieldRow(label: "语音地址") {
+                TextField("wss://edsionc.top/duplex/v1/realtime", text: $voiceURL)
+                    .font(T.mono)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            fieldRow(label: "API Key") {
+                if hasVoiceKey && !replacingVoiceKey {
+                    HStack {
+                        Label("已保存在系统钥匙串", systemImage: "checkmark.circle.fill")
+                            .font(T.callout)
+                            .foregroundStyle(P.landed)
+                        Spacer()
+                        Button("更换") { replacingVoiceKey = true }
+                            .buttonStyle(LinkButton())
+                    }
+                } else {
+                    SecureField("粘贴 Vivic Live 语音密钥", text: $voiceKey)
+                        .font(T.mono)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(P.hairline, lineWidth: 0.5))
+    }
+
+    // MARK: - Quiet Preferences
+
+    private var preferencesCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("敏感操作前弹窗确认（发消息、删除、支付）", isOn: $state.confirmRisky)
+                .font(T.body)
+            Toggle("桌面常驻 AI 光标（静止停靠，不跟随你的鼠标）", isOn: $state.showBuddy)
+                .font(T.body)
+            HStack {
+                Text("屏幕边缘流光")
+                    .font(T.body)
+                    .foregroundStyle(P.ink)
+                Spacer()
+                Picker("", selection: $state.auraIntensity) {
+                    ForEach(AuraIntensity.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 210)
+            }
+        }
+        .toggleStyle(CanopySwitch())
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(P.hairline, lineWidth: 0.5))
+    }
+
+    // MARK: - System Permissions
+
+    private var permissionsRow: some View {
+        HStack(spacing: 12) {
+            permChip("屏幕录制", ok: perms.screen) { PermissionsModel.open("Privacy_ScreenCapture") }
+            permChip("辅助功能", ok: perms.accessibility) { PermissionsModel.open("Privacy_Accessibility") }
+            permChip("麦克风", ok: mic.status == .authorized) {
+                Task { await mic.resolve { PermissionsModel.open("Privacy_Microphone") } }
+            }
+            Spacer()
         }
     }
 
-    var shortcuts: some View {
-        Form {
-            Section(header: FormHeader("Keys")) {
-                LabeledContent("Push to talk (hold)") {
-                    ShortcutRecorder(current: state.companion.talk, others: [state.companion.stop, state.companion.open],
-                                     clearable: false) { s in
-                        if let s { state.companion.talk = s }
-                    }
-                }
-                LabeledContent("Open the command box") {
-                    ShortcutRecorder(current: state.companion.open, others: [state.companion.talk, state.companion.stop],
-                                     clearable: true) { s in
-                        state.companion.open = s
-                    }
-                }
-                if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
-                LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
-                LabeledContent("Also stop with") {
-                    ShortcutRecorder(current: state.companion.stop, others: [state.companion.talk, state.companion.open],
-                                     clearable: true) { s in
-                        state.companion.stop = s
-                    }
-                }
-                LabeledContent("Confirm / cancel") { HStack { Keycap(text: "Return"); Keycap(text: "Esc") } }
-                if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
-                Text("Esc twice always stops everything and cannot be changed. Shortcuts macOS already uses (Spotlight, screenshots, app switching and others) are refused.")
-                    .font(T.callout).foregroundStyle(P.ink2)
-                if state.companion.talk != .defaultTalk {
-                    Button("Restore ⌃Space") { state.companion.talk = .defaultTalk }.buttonStyle(LinkButton())
-                }
+    private func permChip(_ title: String, ok: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(ok ? P.landed : P.hold)
+                    .frame(width: 6, height: 6)
+                Text(ok ? title : "开启\(title)")
+                    .font(T.caption)
+                    .foregroundStyle(ok ? P.ink2 : P.ink)
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(P.surfaceSunken))
+            .overlay(Capsule().stroke(ok ? P.hairline : P.hold.opacity(0.6), lineWidth: 0.5))
         }
+        .buttonStyle(.plain)
     }
 
-    @ViewState var microphoneList: [AudioInputDevice] = []
+    // MARK: - Save Action
 
-    var voice: some View {
-        Form {
-            Section(header: FormHeader("全双工实时语音引擎")) {
-                Picker("Live 语音引擎", selection: $state.liveProvider) {
-                    Text("Vivic Live 全双工（推荐 · 默认）").tag("vivic:duplex-live-1")
-                    Text("Gemini 4 Live").tag("gemini-live:gemini-4-live")
-                    Text("OpenAI Realtime 2.1").tag("openai-realtime:gpt-realtime-2.1")
-                }
-                Text("Vivic Live 支持全双工随时插嘴打断、附和词防误触、6 种中文音色与实时任务编排；密钥在「Models → API keys」中填写 VIVIC_VOICE_KEY。")
-                    .font(T.callout).foregroundStyle(P.ink2)
-            }
-            Section(header: FormHeader("Voice")) {
-                Picker("Microphone", selection: Binding(get: { state.companion.microphoneUID ?? "" },
-                                                        set: { state.companion.microphoneUID = $0.isEmpty ? nil : $0 })) {
-                    Text("System default").tag("")
-                    ForEach(microphoneList) { Text($0.name).tag($0.uid) }
-                    if let uid = state.companion.microphoneUID, MicrophoneChoice.resolve(uid: uid, in: microphoneList) == nil {
-                        Text("Not connected (system default)").tag(uid)
-                    }
-                }
-                LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
-                Text("The microphone opens while you hold the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
-                    .font(T.callout).foregroundStyle(P.ink2)
-            }
-            Section(header: FormHeader("Speech to text")) {
-                Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Voice stays on this Mac")
-                        Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Live mode stays off while this is on, because it streams your voice to its model. Set up the server once: the README section Voice that stays on your Mac.")
-                            .font(T.callout).foregroundStyle(P.ink2)
-                    }
-                }
-                Picker("Language", selection: Binding(get: { state.voiceLanguage }, set: { code in
-                    state.voiceLanguage = code
-                    state.brainSettingsChanged()
-                })) {
-                    ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
-                }
-                Text("The language you speak. It goes to speech to text and tells the model how to read your request. Applies to the brain Freefall starts.")
-                    .font(T.callout).foregroundStyle(P.ink2)
-            }
-            SpeechRecognitionSection(state: state)
-            Section(header: FormHeader("Spoken replies")) {
-                Toggle(isOn: $state.voiceOn) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Speak replies")
-                        Text("Off by default. Answers are always written on screen; this reads them out loud too.")
-                            .font(T.callout).foregroundStyle(P.ink2)
-                    }
-                }
-                Picker("Voice engine", selection: $state.voiceEngine) {
-                    Text("On this Mac").tag(SpeechSettings.Engine.system)
-                    Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
-                }
-                .disabled(!state.voiceOn)
-                .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
-                Picker("Voice", selection: $state.voiceName) {
-                    Text("Default").tag("")
-                    if state.voiceEngine == .system {
-                        ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
-                    } else {
-                        ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
-                    }
-                }
-                .disabled(!state.voiceOn)
-                HStack {
-                    Text("Rate").accessibilityHidden(true)
-                    Spacer()
-                    Text("Slow").font(T.caption).foregroundStyle(P.ink3)
-                    Slider(value: $state.voiceRate, in: 0...1).frame(width: 150)
-                        .accessibilityLabel("Speech rate")
-                    Text("Fast").font(T.caption).foregroundStyle(P.ink3)
-                }
-                .disabled(!state.voiceOn)
-                LabeledContent("Test") {
-                    Button("Play a test reply") { state.playTestReply() }
-                        .accessibilityHint("Speaks one sample line in the chosen voice. No microphone needed.")
-                }
-                .disabled(!state.voiceOn)
-                Text(state.voiceEngine == .system
-                     ? "Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
-                     : (KeychainStore.has(account: "OPENAI_API_KEY")
-                        ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."
-                        : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."))
-                    .font(T.callout).foregroundStyle(P.ink2)
-            }
-        }
-        .onAppear { microphoneList = state.microphones.inputDevices() }
-    }
-
-    @ViewState var launchAtLogin = false
-    @ViewState var launchNote: String?
-
-    var startupSection: some View {
-        Section(header: FormHeader("Startup")) {
-            Toggle("Open Freefall at login", isOn: Binding(get: { launchAtLogin }, set: { on in
-                state.loginItem.set(on)
-                launchAtLogin = state.loginItem.isOn
-                launchNote = state.loginItem.note
-            }))
-            if let launchNote { Text(launchNote).font(T.callout).foregroundStyle(P.ink2) }
-            Toggle(isOn: $state.updateDaily) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Check for updates once a day")
-                    Text("Asks GitHub for a newer signed release and only tells you; nothing downloads without your OK. Off: Freefall checks only when you pick Check for Updates in the menu-bar icon's right-click menu.")
-                        .font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-        }
-        .onAppear {
-            launchAtLogin = state.loginItem.isOn
-            launchNote = state.loginItem.note
-        }
-    }
-
-    @ViewState var memoryContents = MemoryStore.Contents()
-
-    var memorySection: some View {
-        Section(header: FormHeader("Memory")) {
-            Toggle(isOn: $state.companion.memoryEnabled) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Remember my recent tasks and preferences")
-                    Text("Kept only on this Mac in ~/.freefall/memory.json (readable by you alone). A short summary goes to the model you picked with each request, so it plans with your context. Nothing else leaves the Mac.")
-                        .font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            if memoryContents.isEmpty {
-                Text("Nothing remembered yet.").font(T.callout).foregroundStyle(P.ink3)
+    private var actionBar: some View {
+        HStack(spacing: 12) {
+            if let err = errorNote {
+                Text(err).font(T.callout).foregroundStyle(P.cutaway)
+            } else if let ok = savedNote {
+                Text(ok).font(T.callout).foregroundStyle(P.landed)
             } else {
-                ForEach(memoryContents.preferences) { e in
-                    LabeledContent("Preference") { Text(e.text).font(T.callout).lineLimit(2).textSelection(.enabled) }
-                }
-                ForEach(memoryContents.tasks) { e in
-                    LabeledContent("Task") { Text(e.text).font(T.callout).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }
-                }
+                Text("密钥仅存本机钥匙串，连按两下 Esc 随时急停。")
+                    .font(T.caption)
+                    .foregroundStyle(P.ink3)
             }
-            Button("Clear memory") {
-                state.clearMemory()
-                memoryContents = state.memory.load()
-            }
-            .disabled(memoryContents.isEmpty)
-        }
-        .onAppear { memoryContents = state.memory.load() }
-    }
-
-    /// Per-app notes (#143): the brain keeps them and sends an app's notes
-    /// only while that app is the one Freefall works in or the one in front.
-    var appNotesSection: some View {
-        Section(header: FormHeader("Notes for one app")) {
-            Text("Instructions the model follows in one app only, such as how to sign emails in your mail app. An app's notes are sent only with requests while that app is the one Freefall works in or the one in front, never for other apps. They never turn confirmations off.")
-                .font(T.callout).foregroundStyle(P.ink2)
-            Text(Disclosure.appNotesLine(recipient: state.notesRecipient)).font(T.callout).foregroundStyle(P.ink2)
-            if !appNotes.answer.enabled {
-                Text("Notes are off in the brain's config (app_notes = false), so none are sent.")
-                    .font(T.callout).foregroundStyle(P.ink3)
-            }
-            ForEach(appNotes.answer.appNames, id: \.self) { app in
-                LabeledContent(app) {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            // Keyed by position, never by the text: two equal notes
-                            // would make SwiftUI log a fault that quotes them.
-                            ForEach(Array((appNotes.answer.apps[app] ?? []).enumerated()), id: \.offset) { _, line in
-                                Text(line).font(T.callout).lineLimit(2).textSelection(.enabled)
-                            }
-                        }
-                        Button("Remove") { removeNotesApp = app }
-                            .disabled(appNotes.working)
-                    }
-                }
-            }
-            Picker("App", selection: $noteApp) {
-                Text("Choose a running app").tag("")
-                ForEach(appNotes.choices, id: \.self) { Text($0).tag($0) }
-            }
-            TextField("Note", text: $noteText, prompt: Text("One line, up to 200 characters"))
-            Button("Add note") {
-                appNotes.add(app: noteApp, note: noteText) { ok in if ok { noteText = "" } }
-            }
-            .disabled(appNotes.working || noteApp.isEmpty || noteText.trimmingCharacters(in: .whitespaces).isEmpty)
-            if let why = appNotes.error { Text(why).font(T.callout).foregroundStyle(.red) }
-        }
-        .confirmationDialog(
-            "Remove all notes for \(removeNotesApp ?? "this app")?",
-            isPresented: Binding(get: { removeNotesApp != nil }, set: { if !$0 { removeNotesApp = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("Remove all notes", role: .destructive) {
-                if let app = removeNotesApp { appNotes.remove(app: app) }
-                removeNotesApp = nil
-            }
-            Button("Cancel", role: .cancel) { removeNotesApp = nil }
-        } message: {
-            Text("Every note for this app is deleted. This cannot be undone.")
-        }
-        .onAppear {
-            appNotes.refreshChoices()
-            appNotes.refresh()
+            Spacer()
+            Button("保存并连接") { save() }
+                .buttonStyle(PrimaryButton())
         }
     }
 
-    var about: some View {
-        Form {
-            Section {
-                HStack(spacing: 12) {
-                    DropMark(size: 36)
-                    VStack(alignment: .leading) {
-                        Text("Freefall").font(T.title)
-                        Text("Version \(Freefall.version). Open source, model-agnostic.").font(T.callout).foregroundStyle(P.ink2)
-                    }
-                }
-            }
+    private func fieldRow<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text(label)
+                .font(T.label)
+                .foregroundStyle(P.ink2)
+                .frame(width: 64, alignment: .leading)
+            content()
+        }
+    }
+
+    private func save() {
+        errorNote = nil
+        savedNote = nil
+        let cleanURL = visionURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanURL.isEmpty else {
+            errorNote = "请先填写视觉模型接口地址"
+            return
+        }
+        guard hasVisionKey || !visionKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            errorNote = "请先填写视觉模型 API Key"
+            return
+        }
+        let ok = state.saveSimpleConnection(
+            visionURL: cleanURL,
+            visionModel: visionModel,
+            visionKey: visionKey.isEmpty ? nil : visionKey,
+            voiceURL: voiceURL,
+            voiceKey: voiceKey.isEmpty ? nil : voiceKey
+        )
+        if ok {
+            visionKey = ""
+            voiceKey = ""
+            replacingVisionKey = false
+            replacingVoiceKey = false
+            savedNote = "已保存并重连"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onDone() }
+        } else {
+            errorNote = "写入钥匙串失败，请重试"
         }
     }
 }

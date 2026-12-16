@@ -115,11 +115,14 @@ public final class BuddyModel: ObservableObject {
         didSet {}
     }
 
-    public var followPointer = true
+    public var followPointer = false
     /// Global frame of the visible pill (for click routing), set by the view.
     public var pillRect: CGRect?
+    /// Global frame of the clickable top Vivic cloud, set by the view.
+    public var cloudRect: CGRect?
     public var onStop: (() -> Void)?
     public var onConfirm: ((String, Bool) -> Void)?
+    public var onCloudTap: (() -> Void)?
 
     var flight: Flight?
     var landing: [(Double, () -> Void)] = []
@@ -132,9 +135,15 @@ public final class BuddyModel: ObservableObject {
     var rawSpeakerLevel: Double = 0
     var auraOverrideUntil: Double = 0
 
+    /// Calm upper-right parking spot on the primary display when idle (never stalks the user's pointer).
+    public static var homePosition: CGPoint {
+        let b = CGDisplayBounds(CGMainDisplayID())
+        guard b.width > 120, b.height > 120 else { return CGPoint(x: 1180, y: 64) }
+        return CGPoint(x: b.maxX - 54, y: b.minY + 64)
+    }
+
     public init() {
-        let p = Displays.pointer
-        pose.tip = CGPoint(x: p.x + Theme.Buddy.restOffset.width, y: p.y + Theme.Buddy.restOffset.height)
+        pose.tip = Self.homePosition
     }
 
     public static var now: Double { CACurrentMediaTime() }
@@ -280,7 +289,9 @@ public final class BuddyModel: ObservableObject {
         guard previewing else { return }
         previewing = false
         holdUntil = nil
-        let home = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
+        let home = followPointer
+            ? CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
+            : Self.homePosition
         var p = pose
         p.trail = []
         p.tilt = 0

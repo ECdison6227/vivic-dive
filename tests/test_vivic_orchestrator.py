@@ -547,3 +547,37 @@ def test_hub_tool_defaults_strip_exif_true(tmp_path: Path):
         await s.close()
 
     asyncio.run(run())
+
+
+def test_http_proxy_connect_error_falls_back_to_direct(monkeypatch):
+    """When a local system proxy fails with ConnectError/ProxyError, post_json retries once direct."""
+    import httpx
+    from freefall.providers import _http
+
+    calls: list[bool] = []
+
+    class FakeResp:
+        status_code = 200
+        content = b'{"ok": true}'
+
+        def json(self):
+            return {"ok": True}
+
+    class FakeClient:
+        def __init__(self, direct: bool):
+            self.direct = direct
+
+        async def post(self, url, **kwargs):
+            calls.append(self.direct)
+            if not self.direct:
+                raise httpx.ConnectError("proxy refused")
+            return FakeResp()
+
+    monkeypatch.setattr(_http, "client", lambda base_url="", *, direct=False: FakeClient(direct))
+
+    async def run():
+        out = await _http.post_json("https://api.example.com/v1/chat/completions", headers={}, payload={})
+        assert out == {"ok": True}
+        assert calls == [False, True]
+
+    asyncio.run(run())

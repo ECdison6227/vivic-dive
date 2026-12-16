@@ -93,6 +93,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.overlay.model.visible = state.showBuddy
         state.overlay.model.followPointer = state.followCursor
         state.overlay.model.auraSetting = state.auraIntensity
+        state.overlay.model.onCloudTap = { [weak self] in
+            DispatchQueue.main.async { self?.openCommandBox() }
+        }
         state.overlay.show()
 
         let qPanel = TaskQueuePanelController(state: state)
@@ -119,13 +122,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self.show("disclosure")
         }
 
-        state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
+        state.runOnboarding = { [weak self] in self?.show("settings") }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
-        // Look for a signed-in Codex CLI up front, so a user on the Demo model
-        // or without a key is offered the ChatGPT plan without opening Settings.
-        if state.modelOffer != nil { state.checkChatGPTPlan() }
-        if !state.onboarded { show("onboarding") } else { state.connect() }
+        if state.needsSimpleSetup {
+            show("settings")
+        } else {
+            state.onboarded = true
+            state.consent.accept(state.recipients(includeLive: true))
+            state.connect()
+        }
     }
 
     /// Settings > General > Run onboarding again: a fresh flow from the welcome.
@@ -326,7 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         let w = AppWindows.make(name, state: state) { [weak self] in
             self?.windows[name]?.close()
-            if name != "disclosure" { self?.state.connect() }  // accepting connects by itself
+            if name != "disclosure" && name != "settings" { self?.state.connect() }
         }
         w.isReleasedWhenClosed = false
         w.center()
@@ -352,8 +358,8 @@ enum AppWindows {
             view = AnyView(OnboardingView(state: state, flow: flow, finish: onboardingDone))
             style.insert(.fullSizeContentView)
         case "settings":
-            view = AnyView(SettingsView(state: state))
-            title = "Settings"
+            view = AnyView(SettingsView(state: state, onDone: onboardingDone))
+            title = "Vivic Dive 连接设置"
             style.insert(.fullSizeContentView)
         case "history":
             view = AnyView(HistoryView(state: state))

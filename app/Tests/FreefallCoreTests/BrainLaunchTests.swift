@@ -13,7 +13,7 @@ import Testing
         #expect(BrainLaunch.keyAccounts == ["VIVIC_VOICE_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
                                             "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "OPENAI_COMPATIBLE_API_KEY"])
         #expect(BrainLaunch.spec(provider: "DashScope", model: "") == "dashscope:qwen3-vl-plus")
-        #expect(BrainLaunch.spec(provider: "OpenAI-Compatible", model: "") == "openai-compatible:kimi-k3.1-pro")
+        #expect(BrainLaunch.spec(provider: "OpenAI-Compatible", model: "") == "openai-compatible:qwen4-max")
         #expect(BrainLaunch.spec(provider: "DeepSeek", model: "") == "deepseek:deepseek-flash")
         #expect(BrainLaunch.provider(named: "Demo").keyAccount == nil)
     }
