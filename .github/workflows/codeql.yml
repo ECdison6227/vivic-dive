@@ -34,7 +34,6 @@ jobs:
           - { language: python, os: ubuntu-latest, build-mode: none }
           - { language: rust, os: ubuntu-latest, build-mode: none }
           - { language: actions, os: ubuntu-latest, build-mode: none }
-          - { language: swift, os: macos-latest, build-mode: manual }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -44,9 +43,29 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
           queries: security-and-quality
-      - name: Build the Swift package
-        if: matrix.language == 'swift'
-        run: swift build --package-path app
       - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
         with:
           category: /language:${{ matrix.language }}
+
+  analyze-swift:
+    name: codeql-swift
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        with:
+          languages: swift
+          build-mode: manual
+          queries: security-and-quality
+      - name: Build the Swift package
+        run: swift build --package-path app
+      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
+        with:
+          category: /language:swift

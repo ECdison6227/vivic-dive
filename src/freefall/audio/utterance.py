@@ -112,8 +112,19 @@ _STOP_WORDS = {
     "停",
     "停止",
     "停下",
+    "停一下",
+    "停下来",
+    "先停",
+    "先停一下",
+    "快停",
+    "停手",
     "别动",
+    "别点了",
+    "暂停",
     "取消",
+    "算了",
+    "不要了",
+    "等等",
     "止めて",
     "やめて",
     "ストップ",
@@ -132,10 +143,47 @@ _LEAD = re.compile(rf"^(?:(?:{_POLITE})\s+)+")
 _TRAIL = re.compile(rf"(?:\s+(?:{_POLITE}))+$")
 
 
+# Subset of unmistakable emergency stop phrases safe to fire on streaming partials
+# (never sentence prefixes for normal commands like "暂停音乐" or "停一下再帮我查天气").
+_PARTIAL_STOP_WORDS = {
+    _norm(w)
+    for w in (
+        "停下",
+        "停下来",
+        "停手",
+        "快停",
+        "别动",
+        "别点了",
+        "停停",
+        "停停停",
+        "stop",
+        "stop it",
+        "stop now",
+        "halt",
+        "abort",
+    )
+}
+
+
+def is_partial_stop(text: str) -> bool:
+    """True only for unmistakable emergency stop words safe during streaming partials."""
+    s = _norm(clean_transcript(text))
+    s = _TRAIL.sub("", _LEAD.sub("", s)).strip()
+    if s in _PARTIAL_STOP_WORDS:
+        return True
+    if len(s) in (2, 3) and len(set(s)) == 1 and s[0] == "停":
+        return True
+    parts = s.split()
+    return len(parts) in (2, 3) and len(set(parts)) == 1 and parts[0] in _PARTIAL_STOP_WORDS
+
+
 def is_stop(text: str) -> bool:
     s = _norm(clean_transcript(text))
     s = _TRAIL.sub("", _LEAD.sub("", s)).strip()
     if s in _STOP_WORDS:
+        return True
+    # "停停" / "停停停" (Chinese without spaces)
+    if len(s) in (2, 3) and len(set(s)) == 1 and s[0] in _STOP_WORDS:
         return True
     # "stop, stop" / "arrête arrête"
     parts = s.split()

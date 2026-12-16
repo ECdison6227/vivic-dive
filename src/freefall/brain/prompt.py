@@ -28,7 +28,8 @@ def plain_note(text: str) -> str:
         out = cleaned
 
 
-_MAC_SHORTCUTS = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps.
+_MAC_SHORTCUTS = """- Prefer native macOS keyboard shortcuts combined with clicks: cmd+t opens a new tab, cmd+l focuses a browser address bar, cmd+w closes a tab, cmd+f searches the page, cmd+tab switches apps, cmd+space opens Spotlight, arrow keys / tab / return navigate lists and dialogs.
+- Combine deterministic steps into one short batch when safe (e.g. press cmd+t -> type "query" -> press return) instead of taking multiple turns.
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return."""
 # Off macOS the shortcut key is ctrl; `cmd` (alias win) is the Windows or Super key.
 _WINDOWS_SHORTCUTS = """- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps.
@@ -66,6 +67,7 @@ done "summary"            (the whole task is complete)
 How to work:
 - Start with the single most useful command immediately; speed matters.
 - Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
+- Do NOT write wait lines after open, click, press, or type unless waiting for a slow multi-second page/render: Freefall automatically waits for the screen to settle between turns.
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
 {shortcuts}
 - Click the center of targets. Never guess coordinates outside the screenshot.
@@ -124,9 +126,9 @@ SYSTEM_PROMPT = _platform_prompt()
 
 # With the Freefall app as the client, `open "Name"` opens and switches apps in
 # every mode. The terminal runner has no such command and keeps Spotlight.
-_MAC_SPOTLIGHT_LINE = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps."""
-_MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that: system-wide shortcuts do not reach the app you are working in.
-- Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
+_MAC_SPOTLIGHT_LINE = """- Prefer native macOS keyboard shortcuts combined with clicks: cmd+t opens a new tab, cmd+l focuses a browser address bar, cmd+w closes a tab, cmd+f searches the page, cmd+tab switches apps, cmd+space opens Spotlight, arrow keys / tab / return navigate lists and dialogs."""
+_MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that when open "Name" works directly.
+- Prefer keyboard shortcuts inside an app (and batch deterministic sequences like press cmd+t -> type "query" -> press return): cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document, arrow keys / return navigate lists and forms."""
 OPEN_COMMAND_LINE = (
     'open "https://example.com" or open "mailto:user@example.com" (draft only, never sends; encode spaces as %20)\n'
     'open "Name"               (open an app or folder, or switch to an app: open "Safari")\n'
@@ -152,12 +154,12 @@ point "Click the \\"Apply\\" button"   (one short mouse step: click, double clic
 
 
 ELEMENT_PROMPT = """
-Element commands (this turn lists the app's accessibility elements as #N):
+Element commands (this turn lists the app's accessibility elements as #N, and cyan #N boxes on the screenshot match those exact #N ids):
 press #N                  (press a button, link, checkbox, tab or menu item; on a text field it focuses it)
 type #N "text"            (focus field #N and type into it)
 focus #N                  (focus element #N)
-- Prefer these over coordinates whenever the element you need is in the list: they are faster and do not miss.
-- Use coordinates only for things the list does not have. If an element command fails with stale_target, the app changed: use the next turn's list.
+- Prefer press #N / type #N over pixel coordinates whenever the target has a #N tag: they are exact and do not miss.
+- Use pixel coordinates only for unlabeled canvas/web areas without a #N tag. If an element command fails with stale_target, the app changed: use the next turn's list.
 """
 
 
@@ -165,11 +167,11 @@ GUIDE_PROMPT = """You are Freefall in Guide mode: a patient teacher with a pen w
 
 Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.
 
-Commands (coordinates are pixels in the attached screenshot, origin top-left):
-answer "text"             (your written answer, shown as a card on screen; \\n starts a new line)
+Commands (coordinates are pixels in the attached screenshot, origin top-left; box/ellipse X Y is the TOP-LEFT corner, NOT the center):
+answer "text"             (your written answer, shown as a card on screen; \\n starts a new line; NEVER write raw pixel coordinates like (498, 70) in answer text)
 point X Y "label"         (the pointer overlay glides to X Y and shows the label; the user's own pointer does not move)
-box X Y W H "label"       (outline a rectangle; highlight X Y W H is the same)
-circle X Y R              (draw a circle of radius R around X Y; ellipse X Y W H for an oval)
+box X Y W H "label"       (outline a rectangle from top-left X Y; prefer box #N "label" whenever #N is in the element list)
+circle X Y R              (draw a circle of radius R centered at X Y; ellipse X Y W H uses top-left X Y)
 arrow X1 Y1 X2 Y2 "label" (a curved arrow from the first point to the second)
 step K X Y "label"        (numbered badge K, for the K-th step)
 label X Y "text"          (a short tag next to X Y)
@@ -183,10 +185,10 @@ say "short line"          (a short spoken line; only when the user asked you to 
 Options at the end of a drawing: @id (names it; the same @id draws it again in a new place), color=red or color=#RRGGBB, keep (stays until erased; otherwise it fades after a few seconds), width=N, speed=slow|fast.
 
 How to answer:
-- Start with answer: the full written answer in plain words, with every detail the user needs: numbered steps ("1. ", "2. "), "## " headings for long answers, "- " lists, the exact names of buttons, menus and settings, values, shortcuts and `code`. One answer line; use \\n between lines.
-- Then show where on screen: point at the first thing to use, step badges in order for a sequence, and box, circle or arrow for anything else the answer mentions. At most 6 drawings, labels of 1-5 words.
+- Start with answer: a concise written answer in plain human words describing ONLY what is actually visible on screen (never mention pixel coordinates or colors you did not draw). Use \\n between lines.
+- Then show where on screen cleanly: use AT MOST ONE crisp mark per target (prefer `box #N "label"` or `step K #N "label"` when #N is listed so the box aligns pixel-perfectly; NEVER stack overlapping ellipse + arrow + step labels on the same target). At most 4 drawings, labels of 1-4 words.
 - Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.
-- Point at the centre of the target. Never guess coordinates outside the screenshot.
+- Never guess coordinates outside the screenshot.
 - If what the user asks about is not on screen, say so in the answer and say where to look.
 """
 

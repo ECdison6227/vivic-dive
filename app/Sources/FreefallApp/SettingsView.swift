@@ -19,6 +19,7 @@ struct SettingsView: View {
     @ViewState private var voiceURL = ""
     @ViewState private var voiceKey = ""
     @ViewState private var replacingVoiceKey = false
+    @ViewState private var showOptionalVoice = false
 
     @ViewState private var savedNote: String?
     @ViewState private var errorNote: String?
@@ -59,6 +60,7 @@ struct SettingsView: View {
             visionURL = state.openaiCompatibleBaseURL
             visionModel = state.model.isEmpty ? "qwen4-max" : state.model
             voiceURL = state.vivicVoiceURL.isEmpty ? "wss://edsionc.top/duplex/v1/realtime" : state.vivicVoiceURL
+            showOptionalVoice = hasVoiceKey || state.live
             perms.poll()
             mic.refresh()
         }
@@ -81,7 +83,7 @@ struct SettingsView: View {
                 Text("Vivic Dive 连接设置")
                     .font(T.title)
                     .foregroundStyle(P.ink)
-                Text("填好视觉模型与语音的接口地址和密钥，点保存就能直接用。")
+                Text("只需填 1 组视觉模型接口与密钥即可开用；默认使用本机离线中文语音与屏幕字幕。")
                     .font(T.callout)
                     .foregroundStyle(P.ink2)
             }
@@ -98,7 +100,7 @@ struct SettingsView: View {
                 .foregroundStyle(P.ink)
 
             fieldRow(label: "接口地址") {
-                TextField("例如 https://api.edsionc.top/v1", text: $visionURL)
+                TextField("例如 https://dashscope.aliyuncs.com/compatible-mode/v1", text: $visionURL)
                     .font(T.mono)
                     .textFieldStyle(.roundedBorder)
             }
@@ -126,7 +128,7 @@ struct SettingsView: View {
                 }
             }
 
-            Text("兼容任意 OpenAI 接口格式（如自建网关、百炼等）；模型推荐 qwen4-max 或 qwen3-vl-plus。")
+            Text("兼容任意 OpenAI 格式视觉网关（自建网关实测首推 qwen4-max，兼顾 100% 精度与速度；百炼可填 qwen3-vl-plus），默认自动关思考链。")
                 .font(T.caption)
                 .foregroundStyle(P.ink3)
         }
@@ -139,36 +141,47 @@ struct SettingsView: View {
 
     private var voiceCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("全双工语音（Vivic Live）")
-                    .font(T.headline)
-                    .foregroundStyle(P.ink)
-                Spacer()
-                Text("开全双工语音时填写")
-                    .font(T.caption)
-                    .foregroundStyle(P.ink3)
+            Button {
+                withAnimation(Theme.Motion.snappy) { showOptionalVoice.toggle() }
+            } label: {
+                HStack {
+                    Text("可选：全双工语音通话（Vivic Live）")
+                        .font(T.headline)
+                        .foregroundStyle(P.ink)
+                    Spacer()
+                    Text(hasVoiceKey ? "已配置" : (showOptionalVoice ? "收起" : "展开"))
+                        .font(T.caption)
+                        .foregroundStyle(hasVoiceKey ? P.landed : P.ink3)
+                    Image(systemName: showOptionalVoice ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(P.ink3)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
-            fieldRow(label: "语音地址") {
-                TextField("wss://edsionc.top/duplex/v1/realtime", text: $voiceURL)
-                    .font(T.mono)
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            fieldRow(label: "API Key") {
-                if hasVoiceKey && !replacingVoiceKey {
-                    HStack {
-                        Label("已保存在系统钥匙串", systemImage: "checkmark.circle.fill")
-                            .font(T.callout)
-                            .foregroundStyle(P.landed)
-                        Spacer()
-                        Button("更换") { replacingVoiceKey = true }
-                            .buttonStyle(LinkButton())
-                    }
-                } else {
-                    SecureField("粘贴 Vivic Live 语音密钥", text: $voiceKey)
+            if showOptionalVoice {
+                fieldRow(label: "语音地址") {
+                    TextField("wss://edsionc.top/duplex/v1/realtime", text: $voiceURL)
                         .font(T.mono)
                         .textFieldStyle(.roundedBorder)
+                }
+
+                fieldRow(label: "API Key") {
+                    if hasVoiceKey && !replacingVoiceKey {
+                        HStack {
+                            Label("已保存在系统钥匙串", systemImage: "checkmark.circle.fill")
+                                .font(T.callout)
+                                .foregroundStyle(P.landed)
+                            Spacer()
+                            Button("更换") { replacingVoiceKey = true }
+                                .buttonStyle(LinkButton())
+                        }
+                    } else {
+                        SecureField("粘贴 Vivic Live 语音密钥（不填也能用本机离线语音）", text: $voiceKey)
+                            .font(T.mono)
+                            .textFieldStyle(.roundedBorder)
+                    }
                 }
             }
         }
@@ -183,7 +196,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("敏感操作前弹窗确认（发消息、删除、支付）", isOn: $state.confirmRisky)
                 .font(T.body)
-            Toggle("桌面常驻 AI 光标（静止停靠，不跟随你的鼠标）", isOn: $state.showBuddy)
+            Toggle("教学/后台模式显示虚拟光标（前台操控始终使用真鼠标平滑移动）", isOn: $state.showBuddy)
                 .font(T.body)
             HStack {
                 Text("屏幕边缘流光")

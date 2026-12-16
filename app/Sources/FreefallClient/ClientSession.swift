@@ -123,9 +123,15 @@ public final class ClientSession {
     public let overlay: OverlayController?
     public private(set) var sessionID: String?
     public private(set) var busy = false
-    public private(set) var stopped = false
+    private let abortLock = NSLock()
+    private var abortFlag = false
+    private func syncAbortFlag() {
+        let v = stopped || takeoverPending
+        abortLock.withLock { abortFlag = v }
+    }
+    public private(set) var stopped = false { didSet { syncAbortFlag() } }
     private var planning = false
-    private var takeoverPending = false
+    private var takeoverPending = false { didSet { syncAbortFlag() } }
     var acceptsTakeover: Bool {
         config.interruptsOnInput && !takeoverPending && !stopped &&
             (planning || busy || !executor.held.isEmpty)
@@ -190,12 +196,24 @@ public final class ClientSession {
         self.overlay = overlay
         executor = Executor(mode: config.mode, targetApp: config.targetApp, clock: clock)
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
-        let allowFrontAX = config.targetApp == nil && config.mode == .drive && !config.isPrivate
+        let allowFrontAX = config.targetApp == nil && (config.mode == .drive || config.mode == .guide) && !config.isPrivate
         executor.allowFrontmostElements = allowFrontAX
+        executor.smoothDriveGlide = config.mode == .drive
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
         simulation.allowFrontmostElements = allowFrontAX
         connection = BrainConnection(url: config.brainURL)
         history = FrameHistory(staleMs: config.staleMs)
+        executor.shouldAbort = { [weak self] in
+            guard let self else { return true }
+            return self.abortLock.withLock { self.abortFlag }
+        }
+        executor.onDrivePointer = { [weak self] pt, clicked in
+            guard clicked else { return }
+            DispatchQueue.main.async {
+                self?.overlay?.model.showClickRipple(at: pt)
+            }
+        }
+        overlay?.model.driveRealCursor = config.mode == .drive
         let browser: () -> URL? = { [weak self] in
             guard let self, let target = self.config.targetApp else { return nil }
             let bound = self.capturer?.bound
@@ -237,6 +255,9 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
+        if config.targetApp == nil && (config.mode == .drive || config.mode == .guide) && !config.isPrivate {
+            c.append("ax.frontmost")
+        }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -1184,8 +1205,10 @@ public final class ClientSession {
                 }
             }
         }
-        // Fly the AI cursor to the target; when paced, wait for landing (with independent watchdog so hide() can never stall).
-        if let pt = command.point, let m = mapping, let o = overlay, config.flyToTargets {
+        // In Drive mode, the real macOS system cursor itself glides smoothly along a minimum-jerk arc
+        // inside `Executor` and aborts atomically before `mouseDown` if the user moves the mouse —
+        // never run a competing virtual-cursor watchdog timer that could click after takeover.
+        if config.mode != .drive, let pt = command.point, let m = mapping, let o = overlay, config.flyToTargets {
             let g = m.toGlobal(Double(pt.x), Double(pt.y))
             let targetPt = CGPoint(x: g.x, y: g.y)
             if config.waitForCursorFlight {

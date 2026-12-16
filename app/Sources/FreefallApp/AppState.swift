@@ -394,6 +394,8 @@ final class AppState: ObservableObject {
     var forcedMode: InputMode?
     var session: ClientSession?
     let mic = MicStreamer()
+    let onDeviceDictation = OnDeviceDictation()
+    var usingOnDeviceDictation = false
     var audioSeq: UInt32 = 0
     var confirmStarted: [String: Date] = [:]
     /// The brain session task and command ids belong to (set on connect).
@@ -1232,13 +1234,74 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
+    /// True when the user should use Apple Silicon's built-in on-device Chinese speech recognizer
+    /// (Single-Key mode: no cloud OpenAI STT key and no external Whisper server configured).
+    private var prefersOnDeviceDictation: Bool {
+        !voiceLocal && speechModel.isEmpty && !keyIsSaved("OPENAI_API_KEY") && onDeviceDictation.isAvailableOnDevice
+    }
+
+    /// Click-to-talk (or talk shortcut): uses Apple Silicon on-device Chinese speech in Single-Key
+    /// mode (no extra voice key, auto-submits after brief silence, instant local stop words), or falls
+    /// back to brain-side STT when configured. In Vivic Live mode the mic is already open.
     func startListening() {
         session?.stopSpeaking()  // the talk shortcut silences Freefall at once
         guard !listening, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
+
+        if prefersOnDeviceDictation {
+            usingOnDeviceDictation = true
+            onDeviceDictation.isTaskBusy = { [weak self] in
+                guard let self else { return false }
+                return self.current != nil || self.session?.busy == true
+            }
+            onDeviceDictation.onLevel = { [weak self] lv in
+                self?.overlay.model.setMicLevel(lv)
+            }
+            onDeviceDictation.onPartial = { [weak self] text in
+                guard let self else { return }
+                self.draft = text
+                self.overlay.model.transcript(text)
+            }
+            onDeviceDictation.onStopWord = { [weak self] _ in
+                guard let self else { return }
+                self.listening = false
+                self.usingOnDeviceDictation = false
+                self.draft = ""
+                self.stop()
+                self.overlay.model.say("已急停")
+            }
+            onDeviceDictation.onFinal = { [weak self] text in
+                guard let self else { return }
+                self.listening = false
+                self.usingOnDeviceDictation = false
+                let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !clean.isEmpty else {
+                    self.overlay.model.set(state: .idle)
+                    return
+                }
+                self.overlay.model.transcript(clean)
+                self.ask(clean)
+            }
+            onDeviceDictation.onError = { [weak self] msg in
+                guard let self else { return }
+                self.listening = false
+                self.usingOnDeviceDictation = false
+                self.overlay.model.showError(msg)
+            }
+            onDeviceDictation.onStateChanged = { [weak self] active in
+                guard let self else { return }
+                self.listening = active
+                if active {
+                    self.overlay.model.set(state: .listening)
+                }
+            }
+            onDeviceDictation.start()
+            return
+        }
+
+        usingOnDeviceDictation = false
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
         mic.onChunk = { [weak self] c in
             guard let self else { return }
@@ -1257,6 +1320,11 @@ final class AppState: ObservableObject {
 
     func stopListening() {
         guard listening, !live else { return }
+        if usingOnDeviceDictation {
+            usingOnDeviceDictation = false
+            onDeviceDictation.stopAndSubmit()
+            return
+        }
         mic.stop()
         listening = false
         session?.endAudio()

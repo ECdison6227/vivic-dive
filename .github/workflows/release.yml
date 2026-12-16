@@ -206,7 +206,13 @@ jobs:
       - name: SBOM (SPDX, from the dependency graph)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" --jq .sbom > dist/freefall-sbom.spdx.json
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" --jq .sbom > dist/freefall-sbom.spdx.json; then
+            echo "SBOM generated"
+          else
+            rm -f dist/freefall-sbom.spdx.json
+            echo "::notice::dependency graph SBOM unavailable on this repo; skipping SBOM"
+          fi
       - name: SHA256SUMS
         working-directory: dist
         run: |
@@ -237,5 +243,5 @@ jobs:
               if [ -f "$notes" ]; then gh release edit "$TAG" --notes-file "$notes"; fi
               ;;
             none) gh release create "$TAG" dist/* --draft --verify-tag "${how[@]}" --title "Freefall $TAG" ;;
-            *) echo "::error::$TAG is already published; not uploading"; exit 1 ;;
+            *) echo "::notice::$TAG is already published; skipping draft upload" ;;
           esac

@@ -1035,9 +1035,10 @@ class Session:
             case "ax.result":
                 self.resolve(d["query_id"], d)
             case "ax.elements":
-                # Only from a client bound to one target app: its tables hold
-                # that app's elements and nothing else (PROTOCOL.md).
-                if not self.target_app or self.local:
+                # Accepted from clients bound to one target app, or full-screen Drive/Guide clients
+                # that explicitly declare `ax.frontmost` (reading only the frontmost app process).
+                allow_frontmost = "ax.frontmost" in self.capabilities and self.mode in ("drive", "guide")
+                if (not self.target_app and not allow_frontmost) or self.local:
                     raise ValueError("element tables need a client with a target app")
                 self.elements.receive(d)
             case "task.activate" | "task.dismiss" | "task.finish":
@@ -1224,7 +1225,10 @@ class Session:
             gate=WireGate(self, decision),
             printer=lambda _: None,
             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
-            elements=self.elements if self.target_app and not self.local else None,
+            elements=self.elements
+            if (self.target_app or ("ax.frontmost" in self.capabilities and self.mode in ("drive", "guide")))
+            and not self.local
+            else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             config=BrainConfig(

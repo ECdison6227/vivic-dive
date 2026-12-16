@@ -19,7 +19,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.5.0</string>
+	<string>0.6.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSApplicationCategoryType</key>
@@ -33,9 +33,11 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>Freefall looks at your screen so it can see what you ask about and check its own work.</string>
+	<string>Vivic Dive needs Screen Recording so it can see your screen and operate apps accurately.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Freefall listens while you hold the talk key so you can ask for things with your voice.</string>
+	<string>Vivic Dive listens to your voice so you can control your Mac hands-free.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Vivic Dive uses on-device Apple Speech recognition so Chinese and English voice commands work locally without cloud audio keys.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Freefall uses Apple Events to control apps on your Mac when you ask it to.</string>
 	<key>NSAccessibilityUsageDescription</key>

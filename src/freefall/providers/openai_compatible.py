@@ -40,6 +40,23 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
     }
 
 
+# Known domestic/reasoning model prefixes on OpenAI-compatible gateways that
+# spend 4-6s emitting hidden reasoning tokens unless explicitly switched to fast mode.
+_THINKING_OBJECT_FAMILIES = ("deepseek", "qwen", "glm", "kimi", "mimo", "minimax", "step", "doubao")
+
+
+def _thinking_payload(vendor: str, model: str, *, base_url: str = "", enabled: bool) -> dict:
+    """Vendor-appropriate thinking toggle for fast-default / failure-escalation turns."""
+    v = (vendor or "").lower()
+    m = (model or "").lower()
+    u = (base_url or "").lower()
+    if v == "dashscope" or "dashscope.aliyuncs.com" in u:
+        return {"enable_thinking": bool(enabled)}
+    if v == "openai-compatible" and any(fam in m for fam in _THINKING_OBJECT_FAMILIES):
+        return {"thinking": {"type": "enabled" if enabled else "disabled"}}
+    return {}
+
+
 class OpenAICompatibleProvider:
     supports_images = True
     supports_audio_in = False
@@ -62,6 +79,9 @@ class OpenAICompatibleProvider:
         # Config reasoning_effort, only from create() below: the OpenRouter,
         # DeepSeek and Vercel subclasses build their own and never send it.
         self.reasoning_effort = reasoning_effort.strip()
+        # Adaptive escalation override set by Brain._turn() for a single recovery turn:
+        # None = vendor fast default (thinking off for known families), True = escalate, False = force fast.
+        self.thinking_override: bool | None = None
         self.model = model
         self.name = f"{self.vendor}:{model}"
         self._key = api_key
@@ -76,11 +96,15 @@ class OpenAICompatibleProvider:
         return h
 
     def payload(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> dict:
-        p = build_payload(self.model, messages, images, max_tokens)
+        eff_max = max(max_tokens, 1600) if self.thinking_override is True else max_tokens
+        p = build_payload(self.model, messages, images, eff_max)
         if self.think_off:
             p.update(OLLAMA_THINK_OFF)
         elif self.reasoning_effort:
             p["reasoning_effort"] = self.reasoning_effort
+        else:
+            enabled = self.thinking_override is True
+            p.update(_thinking_payload(self.vendor, self.model, base_url=self.base_url, enabled=enabled))
         return p
 
     async def stream(

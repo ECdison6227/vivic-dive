@@ -106,8 +106,11 @@ public final class BuddyModel: ObservableObject {
     @Published public var targetNote: String?
     /// Bare handwritten margin task notes (zero boxes, zero buttons).
     @Published public var marginTasks: [MarginTaskSketch] = []
-    /// Voice-first minimal mode (Sky/Skydive style): only top dot + whisper glow + bare handwritten notes.
+    /// Voice-first minimal mode (Sky/Skydive style): clean floating caption pill + whisper glow + bare notes.
     @Published public var voiceOnlyMinimal: Bool = true
+    /// Drive mode uses the real macOS system cursor gliding smoothly along a minimum-jerk arc;
+    /// hide the competing separate virtual arrow cursor so there is never a double-cursor on screen.
+    @Published public var driveRealCursor: Bool = false
     @Published public var ink: [Ink] = []
     @Published public var visible = true
     @Published public private(set) var burstStart: Double?
@@ -179,6 +182,11 @@ public final class BuddyModel: ObservableObject {
     }
 
     public func showError(_ text: String) { set(state: .error, text: String(text.prefix(40))) }
+
+    /// Show a delicate pearlescent click ripple at a real-cursor Drive click target.
+    public func showClickRipple(at point: CGPoint) {
+        ripple = (point, Self.now)
+    }
 
     public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
     public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }

@@ -1,48 +1,53 @@
 <h1 align="center">Vivic Dive</h1>
 
 <p align="center">
-  <b>全双工实时语音电脑操控助手 · 基于开源 <a href="https://github.com/walidboulanouar/freefall">Freefall</a>（MIT）深度演进，原生接入 <a href="https://github.com/ECdison6227/vivic-live">Vivic Live</a> 全双工语音引擎</b>
+  <b>极简高速 macOS 桌面操控助手 · 基于开源 <a href="https://github.com/walidboulanouar/freefall">Freefall</a>（MIT）深度演进，对标 OpenAI Skydive / OpenDive</b>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
-  <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6" alt="Windows 10/11">
-  <a href="https://github.com/ECdison6227/vivic-live"><img src="https://img.shields.io/badge/Voice-Vivic%20Live-4FB6F4" alt="Vivic Live"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-black?logo=apple" alt="macOS 14+ Apple Silicon">
+  <img src="https://img.shields.io/badge/Windows-Experimental%20Protocol-999999" alt="Windows Experimental Protocol">
+  <a href="https://github.com/ECdison6227/vivic-live"><img src="https://img.shields.io/badge/Optional%20Voice-Vivic%20Live-4FB6F4" alt="Optional Vivic Live"></a>
 </p>
 
-### 核心特性
+### 核心特性（v0.6.0）
 
-- **Vivic Live 全双工语音引擎**：原生对接 [Vivic Live](https://github.com/ECdison6227/vivic-live) / MOSS-Live `/v1/realtime` 协议 + macOS VPIO 硬件回声消除，支持随时插话打断与播放进度回执；视觉大脑内置阿里云百炼（`dashscope:qwen3-vl-plus`）与任意自定义 `OpenAI-Compatible` 网关（支持在设置中直接填写 `Base URL`），并兼容 OpenAI、Anthropic、Gemini、OpenRouter、DeepSeek、本地 Ollama 与离线 Demo。
-- **极简桌面视觉与轻柔交互**：顶部专属 Vivic 珠光云朵（空闲隐藏，聆听 / 思考 / 操作 / 说话自然状态切换）、常驻桌面的雕塑感 Vivic 渐变 AI 鼠标（热点精准，深浅色桌面均清晰，带彗尾与落点微回弹）与 60fps 屏幕四周多状态流光效（自动排除在录屏外、完全鼠标穿透）。
-- **全双工编排与按需小组件**：因果轮次隔离（`CausalLedger`）与可从菜单栏按需展开的任务队列（支持批量排队、插队与单任务取消）；屏幕右边缘磁吸文件中转站（空时自动隐藏，拖入图片或文档后 AI 自动识别并一键批量复制/上传，默认剥离图片 EXIF）；AI 会在需要留存要点/号码/提醒时主动贴出极简手写 Vivic 便利贴，并支持 Guide/Draw 逐帧动画手绘笔迹。
-- **macOS 优先 + Windows 跨平台**：macOS 一键构建 `app/build/VivicDive.app`；Windows 10/11 可直接运行 `.\scripts\run_windows.ps1`（默认安全 `dry-run` 模式，传入 `-Mode drive -DriveConsent` 后授权真实键鼠操作；含 Win32 穿透光效、`CF_HDROP` 多文件剪贴板与队列/中转站悬浮窗）。
+- **单 Key 极简上手，开箱即用**：只需填写 **1 组** 视觉模型接口地址与 API Key（兼容百炼 `qwen3-vl-plus`、`DeepSeek-V4.1-Flash` 及任意 OpenAI 格式网关），无需第二把语音密钥；自动为国产推理模型关闭默认思考链（亚秒级单轮响应），连续无变化时才自动单轮开启深度推理兜底。
+- **本机离线中文语音 + Skydive 极简字幕**：内置 Apple Silicon 原生端侧中文语音识别（`SFSpeechRecognizer`，点一下开始说话、说完停顿自动执行，无需长按快捷键、零下载、零误打断），支持精确中文急停词（“停 / 停一下 / 别动 / 暂停”）与实体 `Esc × 2` 双重急停；默认以屏幕底部轻量字幕条与圈注反馈，不啰嗦念稿。如需全双工连续语音通话，可在设置中一键展开选配 [Vivic Live](https://github.com/ECdison6227/vivic-live)。
+- **真光标平滑弧线 + AX/Set-of-Mark 精准操控**：前台操控模式直接驱动 macOS 系统真光标沿最小急动度微弧平滑移动（自动避让屏幕触发角与程序坞边缘，用户触碰鼠标或键盘瞬间在点击前原子让权），告别“双光标瞬移”；结合全屏前台应用辅助功能 `#N` 控件表与离屏青色 Set-of-Mark 编号框，以及 `Cmd+T / Cmd+L / Cmd+Tab` 等原生快捷键连招。
+- **macOS 旗舰打磨 + Windows 协议兼容（实验预览）**：旗舰体验面向 macOS 14+（Apple Silicon 独立 `.dmg` 安装包内置 Python 运行环境）；Windows 端保留协议与无头客户端兼容及 CI 测试（未做实机桌面 UI 验收，标记为实验预览）。
 
 ### 快速上手（Vivic Dive）
 
-**macOS 14+**（需安装 Command Line Tools `xcode-select --install` 及 Python 3.11+ 或 [uv](https://docs.astral.sh/uv/)）：
+**macOS 14+（Apple Silicon）**：
+
+直接下载安装包拖进「应用程序」，或在终端从源码构建：
 
 ```bash
 git clone https://github.com/ECdison6227/vivic-dive && cd vivic-dive
 make app                        # 自动安装 .venv 大脑依赖并构建 app/build/VivicDive.app
-open app/build/VivicDive.app    # 按 ⇧⌘Space 打字，按住 ⌃Space 说话，连按两下 Esc 急停
+open app/build/VivicDive.app    # 点击菜单栏图标：点一下麦克风说话，或直接打字回车；连按两下 Esc 急停
 ```
 
-应用启动后可在 `Settings > Models` 中选择视觉模型（如 DashScope / OpenAI / Anthropic / Gemini / OpenRouter / DeepSeek / Ollama / Demo）并保存密钥到登录钥匙串；开启 Live 实时语音时默认连接 `vivic:duplex-live-1`（也可切换为 Gemini Live 或 OpenAI Realtime，或通过 `VIVIC_VOICE_URL` 指向自托管 [Vivic Live](https://github.com/ECdison6227/vivic-live) 本地服务）。
+应用启动后在连接设置里填入视觉模型的接口地址、模型名和 API Key（保存在系统登录钥匙串）即可立即使用；如需全双工连续语音通话，可在设置底部展开「可选：全双工语音通话（Vivic Live）」填入语音地址与密钥。
 
-**环境变量配置**（详见 `.env.example`）：
+**环境变量配置**（终端/开发模式，详见 `.env.example`）：
 
 ```bash
-export VIVIC_VOICE_KEY="your-vivic-live-key"        # Vivic Live 语音密钥（或设 VIVIC_VOICE_URL=ws://127.0.0.1:18790/v1/realtime 连本地自托管服务）
-export DASHSCOPE_API_KEY="your-dashscope-key"       # 阿里云百炼视觉模型密钥（搭配 dashscope:qwen3-vl-plus）
+export DASHSCOPE_API_KEY="your-dashscope-key"       # 阿里云百炼视觉模型密钥（推荐 dashscope:qwen3-vl-plus）
+# 或自定义 OpenAI 兼容网关：
+export OPENAI_COMPATIBLE_BASE_URL="https://your-gateway.example.com/v1"
+export OPENAI_COMPATIBLE_API_KEY="your-gateway-key"
+# 可选：启用 Vivic Live 全双工语音通话时填写
+export VIVIC_VOICE_KEY="your-vivic-live-key"
 ```
 
-**Windows 10 / 11（PowerShell）**：
+**Windows 10 / 11（实验性协议兼容预览）**：
 
 ```powershell
-$env:VIVIC_VOICE_KEY = "your-vivic-live-key"
 $env:DASHSCOPE_API_KEY = "your-dashscope-key"
-.\scripts\run_windows.ps1                           # 默认 dry-run 干跑；如需真实键鼠操控加 -Mode drive -DriveConsent
+.\scripts\run_windows.ps1                           # 默认安全 dry-run 干跑；真实操控需显式加 -Mode drive -DriveConsent
 ```
 
 ---
@@ -239,7 +244,8 @@ The on-device Canary model uses this setting for English (`en`), French (`fr`), 
 |---|---|
 | Screen Recording | frames for the model |
 | Accessibility | pressing buttons, focusing fields and inserting text; posting input; noticing when you touch the mouse or keyboard |
-| Microphone | push to talk, open only while the talk shortcut (⌃Space by default) is held |
+| Microphone | click-to-talk on-device dictation (listens until ~1.25 s of silence or click to stop), push-to-talk shortcut, or optional Live mode |
+| Speech Recognition | Apple Silicon on-device Chinese/English dictation (`SFSpeechRecognizer`, audio stays on Mac) |
 | Input Monitoring | only if macOS refuses the listen-only input tap without it |
 
 If screen capture cannot start, the overlay says why. Check Screen Recording for Freefall under System Settings > Privacy & Security; after granting it, quit and reopen Freefall, since macOS applies the permission only to a new launch. In Private mode, select an app and keep its window visible on the current desktop, then reconnect. Private mode never falls back to sharing your whole display.
@@ -430,7 +436,7 @@ While Freefall runs, it streams your screen to the model you pick, like other sc
 | What | Whole screen (default) | Private mode (one app) |
 |---|---|---|
 | Screen frames | Every window on the display you use | That app's windows only, the rest black |
-| Voice | While you hold the talk shortcut (⌃Space by default), or always while Live is on | Same |
+| Voice | On-device dictation stays on Mac when using Single-Key mode; cloud audio is sent only when push-to-talk cloud STT or optional Live mode is turned on | Same |
 | Accessibility text | The app being acted on; never password fields | That app only; never password fields |
 
 | Who gets it | What | How often |
@@ -462,7 +468,7 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 **Where do my keys go?** The app keeps them in your login Keychain and passes the ones the brain needs (your model's key, the Live model's key, and OpenAI's for voice) to the brain it starts, as environment variables of that one process. A brain you start yourself, and the command line, read your environment instead. Keys are never written to files or logs, and provider errors that echo a key back are scrubbed before they are shown or logged.
 
-**What leaves my Mac?** Your whole screen while Freefall runs (or one app's windows in Private mode), your voice while you hold the talk shortcut (⌃Space by default) or while Live is on, and the text of the app you are using, sent to the providers you picked. See [What leaves your computer](#what-leaves-your-computer). There is no telemetry. Pick a local model if nothing should leave the machine.
+**What leaves my Mac?** Your whole screen while Vivic Dive runs (or one app's windows in Private mode), the text of the app you are using, and voice audio only when a cloud STT or optional Live mode is enabled (Single-Key mode uses on-device Apple Speech recognition). See [What leaves your computer](#what-leaves-your-computer). There is no telemetry. Pick a local model if nothing should leave the machine.
 
 **Will it take over my mouse?** Only in Drive mode, which you have to allow in Settings. Dry-run posts nothing, and Background acts in your apps while your pointer stays put. Esc twice stops everything in every mode.
 

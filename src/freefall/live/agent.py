@@ -562,10 +562,29 @@ class LiveAgent:
             self.user_text = (self.user_text + ev.text) if not ev.final else ev.text
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
-            if ev.final and self.user_text.strip():
+            clean_utt = self.user_text.strip()
+            # Safety-first local stop bypass:
+            # - On streaming partials (`final=False`), only unmistakable emergency words
+            #   ("停下", "别动", "停停停", "stop") fire so normal phrases starting with
+            #   "暂停音乐" or "停一下再帮我查天气" are NEVER killed mid-sentence.
+            # - On final transcripts (`final=True`), the full exact stop-word set fires.
+            if clean_utt:
+                from ..audio.utterance import is_partial_stop as _is_partial_stop
+                from ..audio.utterance import is_stop as _is_stop
+
+                matched_stop = _is_stop(clean_utt) if ev.final else _is_partial_stop(clean_utt)
+                if matched_stop and (s.turn_busy() or s.live_queue.active() is not None):
+                    self._claimed_fast_rev = s.ledger.utterance_rev
+                    self._claimed_fast_at = s.clock.now()
+                    self._claimed_fast_text = clean_utt
+                    self._claimed_fast_task_id = None
+                    await s.cancel_all_queued(include_active=True, reason="语音急停")
+                    await s.stop(True)
+                    await s.emit_aura("interrupted", intensity=0.8, detail="已急停")
+                    return
+            if ev.final and clean_utt:
                 # Bump utterance_rev cleanly (never auto-wipe queued/manual tasks from naive regex).
                 s.ledger.begin_utterance(is_revision=False)
-                clean_utt = self.user_text.strip()
                 # Zero-LLM fast-path for safe reversible commands (<15ms vs ~1.8s remote LLM tool_call).
                 # Deduplicated via utterance_rev so Vivic Live's follow-up operate call never double-fires.
                 if getattr(self.backend, "is_orchestrated_voice", False) and not s.turn_busy() and not s.stopping:

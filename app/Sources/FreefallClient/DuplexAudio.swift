@@ -280,7 +280,18 @@ public final class DuplexAudioEngine {
             return (AudioLevel.level(samples), chunker.push(samples))
         }
         guard let out else { return }
-        onMicLevel?(out.level)
-        for c in out.chunks { onMicChunk?(c) }
+        let speakerActive = lock.withLock { pendingChunks > 0 }
+        // Gentle client-side playback noise gate: while Vivic Live audio is playing,
+        // silence sub-speech room ticks/clicks (<0.18 normalized level) so faint noises
+        // never trigger false barge-ins, while real human speech passes cleanly.
+        let gateBlocked = speakerActive && out.level < 0.18
+        onMicLevel?(gateBlocked ? 0 : out.level)
+        for c in out.chunks {
+            if gateBlocked {
+                onMicChunk?(Data(count: c.count))
+            } else {
+                onMicChunk?(c)
+            }
+        }
     }
 }

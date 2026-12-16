@@ -151,11 +151,11 @@ def test_chinese_instant_commands_and_ax_resolution():
     assert instant.match("打开微信").text == "WeChat"
     assert instant.match("往下滑半页").pages == pytest.approx(0.5)
     assert instant.match("向上滚动3次").dy == -3 * instant.NOTCH_PX
-    assert instant.match("下一个标签页").keys == ("control", "tab")
-    assert instant.match("刷新页面", app="Safari").keys == ("cmd", "r")
-    assert instant.match("刷新页面", app="Notes") is None  # browser-only guard respected
-    assert instant.match("双击").count == 2
-    assert instant.match('输入"你好世界"').text == "你好世界"
+    # Shortcuts, blind pointer clicks, and bare quoted text now go to the fast vision planner
+    assert instant.match("下一个标签页") is None
+    assert instant.match("刷新页面", app="Safari") is None
+    assert instant.match("双击") is None
+    assert instant.match('输入"你好世界"') is None
 
     elements = [
         {"role": "AXTextField", "placeholder": "搜索联系人", "x": 100, "y": 40, "w": 200, "h": 30},
@@ -647,17 +647,231 @@ def test_voice_fast_path_deduplicates_followup_operate_and_silent_push(tmp_path:
     asyncio.run(run())
 
 
-def test_chinese_safe_instant_commands_expand_without_irreversible_actions():
-    """Everyday reversible Chinese commands match locally; irreversible commands NEVER match."""
-    assert instant.match("复制", platform="macos").keys == ("cmd", "c")
-    assert instant.match("粘贴", platform="macos").keys == ("cmd", "v")
-    assert instant.match("全选", platform="macos").keys == ("cmd", "a")
-    assert instant.match("保存", platform="macos").keys == ("cmd", "s")
+def test_chinese_safe_instant_commands_strict_boundary():
+    """Only strictly safe, unambiguous Chinese commands match locally; risky/ambiguous shortcuts go to the model."""
+    # Kept reflexes: app launch + reversible scroll/page-turn
     assert instant.match("打开计算器", platform="macos").text == "Calculator"
-    assert instant.match("关闭标签页", platform="macos", app="Google Chrome").keys == ("cmd", "w")
-    assert instant.match("关闭标签页", platform="macos", app="Notes") is None
-    # Irreversible / risky actions must NEVER bypass safety/LLM
-    assert instant.match("发送", platform="macos") is None
-    assert instant.match("点发送", platform="macos") is None
-    assert instant.match("删除文件", platform="macos") is None
-    assert instant.match("确认付款", platform="macos") is None
+    assert instant.match("打开记事本", platform="macos").text == "Notes"
+    assert instant.match("打开记事本", platform="windows").text == "Notepad"
+    assert instant.match("往下滑", platform="macos").kind == "scroll"
+    assert instant.match("翻下一页", platform="macos").pages == 1.0
+    # Removed shortcuts & ambiguous/risky commands MUST fall through to the context-aware planner
+    for phrase in (
+        "复制",
+        "粘贴",
+        "全选",
+        "保存",
+        "关闭标签页",
+        "最小化",
+        "切换软件",
+        "点这里",
+        "双击",
+        "撤销",
+        "撤回",
+        "发送",
+        "点发送",
+        "删除文件",
+        "确认付款",
+    ):
+        assert instant.match(phrase, platform="macos", app="Google Chrome") is None, phrase
+
+
+def test_chinese_stop_words_exact_match_and_live_instant_halt(tmp_path):
+    """Exact Chinese stop variants halt immediately without false-positive substring kills."""
+    from freefall.audio.utterance import is_stop
+    from freefall.live.agent import LiveAgent
+    from freefall.live.base import LiveEvent
+
+    for stop_phrase in ("停", "停止", "停下", "停一下", "先停一下", "停下来", "快停", "别动", "暂停", "停停", "停停停"):
+        assert is_stop(stop_phrase), stop_phrase
+    for task_phrase in ("停止计时器", "暂停音乐", "暂停下载", "别动那个文件夹", "停一下再帮我查天气"):
+        assert not is_stop(task_phrase), task_phrase
+
+    class CollectorWS:
+        async def send(self, payload):
+            pass
+
+    class FakeLiveBackend(VivicLiveBackend):
+        async def _send_json(self, payload):
+            pass
+
+    async def run():
+        s = Session(Config(provider="fake:demo", decider="local", data_dir=str(tmp_path)), CollectorWS())
+        b = FakeLiveBackend(api_key="test-key")
+        await s.create(
+            {
+                "mode": "dry-run",
+                "modes": ["dry-run"],
+                "capabilities": ["aura"],
+                "displays": [{"id": 1, "width_pt": 1280, "height_pt": 800, "scale": 2, "origin": [0, 0]}],
+            }
+        )
+        blocker = asyncio.create_task(asyncio.sleep(10))
+        s.job = blocker
+        stopped = []
+
+        async def fake_stop(all_tasks=False):
+            stopped.append(all_tasks)
+            blocker.cancel()
+            s.job = None
+
+        s.stop = fake_stop  # type: ignore[method-assign]
+        try:
+            agent = LiveAgent(s, b, None, None)
+            # Incremental streaming partial "暂停" -> final "暂停音乐" MUST NOT kill the active task prematurely.
+            await agent._on_event(LiveEvent(kind="transcript_in", text="暂停", final=False))
+            assert stopped == []
+            await agent._on_event(LiveEvent(kind="transcript_in", text="暂停音乐", final=True))
+            assert stopped == []
+            # Unmistakable emergency partial "别动" halts immediately on a fresh utterance.
+            agent.user_text = ""
+            await agent._on_event(LiveEvent(kind="transcript_in", text="别动", final=False))
+            assert stopped == [True]
+            # Final "停一下" also matches full stop-word set.
+            blocker2 = asyncio.create_task(asyncio.sleep(10))
+            s.job = blocker2
+            try:
+                agent.user_text = ""
+                await agent._on_event(LiveEvent(kind="transcript_in", text="停一下", final=True))
+                assert stopped == [True, True]
+            finally:
+                blocker2.cancel()
+                await asyncio.gather(blocker2, return_exceptions=True)
+        finally:
+            blocker.cancel()
+            await asyncio.gather(blocker, return_exceptions=True)
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_thinking_toggle_for_dashscope_and_openai_compatible():
+    """DashScope & domestic OpenAI-compatible models default to fast mode and support 1-turn escalation."""
+    from freefall.providers.base import Message
+    from freefall.providers.openai_compatible import OpenAICompatibleProvider
+
+    qwen = OpenAICompatibleProvider(
+        "qwen3-vl-plus", "k", "https://dashscope.aliyuncs.com/compatible-mode/v1", vendor="dashscope"
+    )
+    p_fast = qwen.payload([Message("user", "hi")], [], 600)
+    assert p_fast["enable_thinking"] is False
+    assert p_fast["max_tokens"] == 600
+
+    qwen.thinking_override = True
+    p_esc = qwen.payload([Message("user", "hi")], [], 600)
+    assert p_esc["enable_thinking"] is True
+    assert p_esc["max_tokens"] == 1600
+
+    ds = OpenAICompatibleProvider(
+        "DeepSeek-V4.1-Flash", "k", "https://gateway.example.com/v1", vendor="openai-compatible"
+    )
+    assert ds.payload([Message("user", "hi")], [], 600)["thinking"] == {"type": "disabled"}
+    ds.thinking_override = True
+    assert ds.payload([Message("user", "hi")], [], 600)["thinking"] == {"type": "enabled"}
+
+    # Generic unknown models on strict compatible servers receive no vendor-specific fields.
+    generic = OpenAICompatibleProvider(
+        "custom-model", "k", "https://gateway.example.com/v1", vendor="openai-compatible"
+    )
+    pg = generic.payload([Message("user", "hi")], [], 600)
+    assert "thinking" not in pg and "enable_thinking" not in pg
+
+    # Bilingual macOS app-name check: "Calculator" == "计算器", "TextEdit" == "文本编辑"
+    from freefall.brain.loop import same_app
+
+    assert same_app("Calculator", "计算器")
+    assert same_app("计算器", "Calculator")
+    assert same_app("TextEdit", "文本编辑")
+    assert same_app("System Settings", "系统设置")
+    assert not same_app("Calculator", "Safari")
+
+
+def test_render_som_marks_planner_copy_only():
+    """Set-of-Mark draws cyan #N boxes on a copy without mutating the source Frame."""
+    from io import BytesIO
+    from PIL import Image
+    from freefall.brain.som import render_som
+    from freefall.elements import ElementTable
+    from freefall.types import Frame
+
+    img = Image.new("RGB", (320, 200), (240, 240, 240))
+    buf = BytesIO()
+    img.save(buf, format="JPEG", quality=80)
+    raw = buf.getvalue()
+    frame = Frame(jpeg=raw, width=320, height=200, t=1.0, seq=1)
+    table = ElementTable(
+        table="t1",
+        frame_seq=1,
+        width=320,
+        height=200,
+        elements={
+            1: {"role": "AXButton", "title": "Search", "x": 40, "y": 40, "w": 80, "h": 30},
+            2: {"role": "AXButton", "title": "Disabled", "x": 150, "y": 40, "w": 60, "h": 30, "enabled": False},
+        },
+    )
+    marked = render_som(frame, table)
+    assert frame.jpeg == raw  # original frame untouched
+    assert marked.jpeg != raw
+    assert marked.meta["som_marks"] == 1  # disabled button skipped
+
+
+def test_ax_frontmost_capability_gates_fullscreen_drive_elements(tmp_path):
+    """Full-screen Drive clients declaring `ax.frontmost` may push AX tables; others remain rejected."""
+
+    class CollectorWS:
+        async def send(self, payload):
+            pass
+
+    async def run():
+        s_allowed = Session(Config(provider="fake:demo", decider="local", data_dir=str(tmp_path)), CollectorWS())
+        await s_allowed.create(
+            {
+                "mode": "drive",
+                "modes": ["drive"],
+                "drive_consent": True,
+                "capabilities": ["ax.frontmost"],
+                "displays": [{"id": 1, "width_pt": 1280, "height_pt": 800, "scale": 2, "origin": [0, 0]}],
+            }
+        )
+        await s_allowed.receive(
+            json.dumps(
+                {
+                    "type": "ax.elements",
+                    "data": {
+                        "table": "t1",
+                        "frame_seq": 1,
+                        "frame": [1024, 640],
+                        "elements": [{"n": 1, "role": "AXButton", "title": "OK", "x": 10, "y": 10, "w": 60, "h": 28}],
+                    },
+                }
+            )
+        )
+        assert s_allowed.elements.for_frame(1024, 640) is not None
+        await s_allowed.close()
+
+        # Without `ax.frontmost` and without `target_app`, still strictly refused.
+        s_refused = Session(Config(provider="fake:demo", decider="local", data_dir=str(tmp_path)), CollectorWS())
+        await s_refused.create(
+            {
+                "mode": "drive",
+                "modes": ["drive"],
+                "drive_consent": True,
+                "capabilities": [],
+                "displays": [{"id": 1, "width_pt": 1280, "height_pt": 800, "scale": 2, "origin": [0, 0]}],
+            }
+        )
+        try:
+            await s_refused.receive(
+                json.dumps(
+                    {
+                        "type": "ax.elements",
+                        "data": {"table": "t1", "frame_seq": 1, "frame": [1024, 640], "elements": []},
+                    }
+                )
+            )
+            raise AssertionError("expected ValueError")
+        except ValueError as exc:
+            assert "target app" in str(exc)
+        await s_refused.close()
+
+    asyncio.run(run())

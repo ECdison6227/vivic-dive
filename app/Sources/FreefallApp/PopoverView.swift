@@ -122,10 +122,10 @@ struct PopoverView: View {
     private var setupCard: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("填入接口地址和密钥即可开始")
+                Text("填入 1 组视觉模型地址与密钥即可开始")
                     .font(T.label)
                     .foregroundStyle(P.ink)
-                Text("支持任意 OpenAI 兼容视觉网关与 Vivic Live 语音")
+                Text("自带本机离线中文语音与屏幕字幕，无需第二把密钥")
                     .font(T.caption)
                     .foregroundStyle(P.ink2)
             }
@@ -178,10 +178,10 @@ struct PopoverView: View {
                 .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(state.listening ? "停止说话" : "按住说话")
-            .help("点击开始说话，或直接打字回车")
+            .accessibilityLabel(state.listening ? "停止说话并发送" : "点一下开始说话")
+            .help("点一下开始本机离线中文听写（说完自动执行），或直接打字回车")
 
-            TextField("说或输入想让 Vivic 做的事…", text: $state.draft)
+            TextField(state.listening ? "正在听你说… 说完停顿即自动执行" : "点左侧麦克风说话，或直接输入任务…", text: $state.draft)
                 .textFieldStyle(.plain)
                 .font(T.body)
                 .foregroundStyle(P.ink)
@@ -211,12 +211,12 @@ struct PopoverView: View {
                 .fill(state.live ? P.landed : (hasLiveErr ? P.cutaway : P.ink3.opacity(0.6)))
                 .frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 2) {
-                Text("全双工语音")
+                Text("全双工语音通话（可选 · Vivic Live）")
                     .font(T.label)
                     .foregroundStyle(P.ink)
                 Text(state.live
-                     ? (state.liveDetail ?? "已连接 · 直接说话，随时打断")
-                     : (state.liveDetail ?? "开启后边聊边操作，连按两下 Esc 急停"))
+                     ? (state.liveDetail ?? "已连接 · 随时打断，连按两下 Esc 急停")
+                     : (state.liveDetail ?? "默认走本机离线语音与屏幕字幕；需要持续对话时再开"))
                     .font(T.caption)
                     .foregroundStyle(hasLiveErr ? P.cutaway : P.ink2)
                     .lineLimit(2)

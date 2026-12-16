@@ -293,7 +293,10 @@ class Config:
         """The configured URL before check_base_url. Only for callers with a
         stricter check of their own (whisper-local: loopback only, in
         audio/stt.loopback_url)."""
-        env = os.environ.get(f"FREEFALL_{vendor.upper().replace('-', '_')}_BASE_URL")
+        key = vendor.upper().replace("-", "_")
+        env = os.environ.get(f"FREEFALL_{key}_BASE_URL")
+        if not env and vendor == "openai-compatible":
+            env = os.environ.get("OPENAI_COMPATIBLE_BASE_URL")
         return (env or self.base_urls.get(vendor) or "").rstrip("/")
 
     def ollama_think(self, model: str) -> bool:

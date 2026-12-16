@@ -92,7 +92,7 @@ _SHORTCUT_PHRASES = {
         r"|(?:recarga|recargar|actualiza|actualizar)(?:\s+(?:la|esta)\s+p[aá]gina)?"
     ),
     "new_tab": r"(?:open\s+)?(?:a\s+)?new\s+tab|(?:abr[ea]\s+)?(?:una\s+)?nueva\s+pesta[nñ]a",
-    "undo": r"undo(?:\s+(?:that|it|this))?|deshac(?:er|e)(?:\s+eso)?|撤销(?:上一步)?|撤回",
+    "undo": r"undo(?:\s+(?:that|it|this))?|deshac(?:er|e)(?:\s+eso)?",
 }
 _ZH_NUM = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 _ZH_APP_ALIASES = {
@@ -113,7 +113,8 @@ _ZH_APP_ALIASES = {
     "文稿": "Documents",
     "邮件": "Mail",
     "钉钉": "DingTalk",
-    "记事本": "Notepad",
+    "记事本": "Notes",
+    "文本编辑": "TextEdit",
     "计算器": "Calculator",
     "音乐": "Music",
     "网易云": "NeteaseMusic",
@@ -136,75 +137,19 @@ _ZH_TASKY = re.compile(r"(?:然后|再|并且|顺便|并|接着|把|在.*里|给
 
 
 def _match_chinese(s: str, *, last_scroll, now, platform, app) -> Intent | None:
-    """Fast local zero-LLM matcher for everyday Chinese voice commands."""
+    """Deliberately minimal local zero-LLM matcher for Chinese commands.
+
+    Only handles strictly safe, unambiguous reflexes:
+    1. Reversible scrolling / page-turning.
+    2. Opening / switching to an app, folder, or explicit URL.
+    Everything else (shortcuts like Cmd+W/Cmd+V/Cmd+C/Cmd+S, clicks, typing,
+    and nuanced conversational variants) goes to the fast-mode vision planner.
+    """
     clean = s.strip().rstrip("。！？!?,.，")
     if not clean:
         return None
 
-    # Exact browser/global shortcuts
-    zh_shortcuts = {
-        "后退": "back",
-        "返回上一页": "back",
-        "上一页": "back",
-        "前进": "forward",
-        "刷新": "reload",
-        "刷新页面": "reload",
-        "重新加载": "reload",
-        "新建标签": "new_tab",
-        "新建标签页": "new_tab",
-        "新标签页": "new_tab",
-        "页内搜索": "find",
-        "页面查找": "find",
-        "撤销": "undo",
-    }
-    if clean in zh_shortcuts:
-        name = zh_shortcuts[clean]
-        if name in BROWSER_ONLY and not is_browser(app):
-            return None
-        return Intent("press", keys=_shortcut_keys(name, platform))
-
-    if clean in ("下一个标签", "下一个标签页", "切到下一个标签"):
-        return Intent("press", keys=("control", "tab"))
-    if clean in ("上一个标签", "上一个标签页", "切到上一个标签"):
-        return Intent("press", keys=("control", "shift", "tab"))
-    if clean in ("放大", "放大一点", "页面放大"):
-        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
-        return Intent("press", keys=(mod, "="))
-    if clean in ("缩小", "缩小一点", "页面缩小"):
-        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
-        return Intent("press", keys=(mod, "-"))
-    if clean in ("复制", "复制一下", "拷贝"):
-        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
-        return Intent("press", keys=(mod, "c"))
-    if clean in ("粘贴", "粘贴一下"):
-        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
-        return Intent("press", keys=(mod, "v"))
-    if clean in ("全选", "全部选中"):
-        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
-        return Intent("press", keys=(mod, "a"))
-    if clean in ("保存", "保存一下"):
-        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
-        return Intent("press", keys=(mod, "s"))
-    if clean in ("关闭标签", "关闭标签页", "关掉这个标签", "关掉当前标签"):
-        if not is_browser(app):
-            return None
-        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
-        return Intent("press", keys=(mod, "w"))
-    if clean in ("最小化", "最小化窗口"):
-        if resolve_platform(platform) != "macos":
-            return None
-        return Intent("press", keys=("cmd", "m"))
-    if clean in ("切换软件", "切回刚才的软件", "切回上一个软件"):
-        mod = "cmd" if resolve_platform(platform) == "macos" else "alt"
-        return Intent("press", keys=(mod, "tab"))
-    if clean in ("点这里", "点一下", "点击这里", "点击"):
-        return Intent("click")
-    if clean in ("双击", "双击这里"):
-        return Intent("click", count=2)
-    if clean in ("右键", "右击", "右键点击"):
-        return Intent("click", button="right")
-
-    # Scroll & page commands
+    # Scroll & page commands (strictly reversible)
     if clean in ("翻下一页", "向下翻页", "往下翻页", "下一页内容", "下一屏"):
         return Intent("scroll", pages=1.0)
     if clean in ("翻上一页", "向上翻页", "往上翻页", "上一屏"):
@@ -243,18 +188,14 @@ def _match_chinese(s: str, *, last_scroll, now, platform, app) -> Intent | None:
     if m_open and not _ZH_TASKY.search(m_open.group(1)):
         target = m_open.group(1).strip().strip("「」\"'“”")
         if target in _ZH_APP_ALIASES:
-            return Intent("open", text=_ZH_APP_ALIASES[target])
+            mapped = _ZH_APP_ALIASES[target]
+            if target == "记事本" and resolve_platform(platform) == "windows":
+                mapped = "Notepad"
+            return Intent("open", text=mapped)
         if link := instant_link(target):
             return Intent("open", text=link)
         if target and len(target) <= MAX_OPEN_CHARS and _OPEN_NAME.match(target):
             return Intent("open", text=target)
-
-    # Quoted type
-    m_type = re.fullmatch(r"(?:输入|打字|键入)\s*[\"“'「]([^\"”'」]+)[\"”'」]", clean)
-    if m_type:
-        body = m_type.group(1)
-        if body and len(body) <= MAX_TYPE_CHARS and "\n" not in body and body.isprintable():
-            return Intent("type", text=body)
 
     return None
 

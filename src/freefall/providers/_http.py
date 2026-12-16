@@ -93,6 +93,17 @@ async def _sse_data(resp: httpx.Response) -> AsyncIterator[str | None]:
     yield None
 
 
+def _client_for(pool_key: str, direct: bool) -> httpx.AsyncClient:
+    """Call `client(pool_key)` with a single positional arg on the default path
+    so 1-arg test monkeypatches of `_http.client` continue to work."""
+    if not direct:
+        return client(pool_key)
+    try:
+        return client(pool_key, direct=True)
+    except TypeError:
+        return client(pool_key)
+
+
 async def sse_json(
     url: str,
     *,
@@ -109,7 +120,7 @@ async def sse_json(
     pool_key = base_url or _origin(url)
     attempts = (False, True) if not _is_loopback(httpx.URL(pool_key).host) else (False,)
     for idx, direct in enumerate(attempts):
-        c = client(pool_key, direct=direct)
+        c = _client_for(pool_key, direct)
         yielded = False
         try:
             async with c.stream("POST", url, headers=headers, json=payload) as resp:
@@ -154,7 +165,7 @@ async def post_json(
     attempts = (False, True) if not _is_loopback(httpx.URL(pool_key).host) else (False,)
     last_exc: Exception | None = None
     for idx, direct in enumerate(attempts):
-        c = client(pool_key, direct=direct)
+        c = _client_for(pool_key, direct)
         try:
             resp = await c.post(url, headers=headers, json=payload, timeout=timeout or DEFAULT_TIMEOUT)
             if resp.status_code >= 400:

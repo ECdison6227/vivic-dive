@@ -139,8 +139,9 @@ struct OverlayRootView: View {
                         .allowsHitTesting(false)
                 }
             }
-            // Dedicated Vivic pearlescent gradient AI cursor: stays resident on desktop whenever Show the buddy is enabled.
-            if model.visible && onThisScreen {
+            // Dedicated Vivic pearlescent gradient AI cursor: shown in Background/Guide modes
+            // (hidden in Drive mode where the real macOS system cursor itself glides smoothly — never double cursors).
+            if model.visible && !model.driveRealCursor && onThisScreen {
                 let pressScale: CGFloat = {
                     guard let r = model.ripple else { return 1.0 }
                     let dt = pose.time - r.time
@@ -166,8 +167,18 @@ struct OverlayRootView: View {
                         .allowsHitTesting(false)
                 }
             }
+            // Skydive-style ultra-minimal bottom-center caption & stop pill (shown on primary screen
+            // whenever active, speaking/answering, or awaiting confirmation; never steals focus).
+            if isPrimary && model.confirm == nil && (model.state != .idle || model.bubble != nil) {
+                SkydiveCaptionBar(model: model, time: pose.time)
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
+                    })
+                    .position(x: size.width / 2, y: max(80, size.height - 56))
+                    .onDisappear { if model.confirm == nil { model.pillRect = nil } }
+            }
             // Human confirmation pill is NEVER gated by `showBuddy` (`model.visible`), and stays clamped on screen.
-            if (onThisScreen && model.visible && !model.voiceOnlyMinimal) || (model.confirm != nil && (onThisScreen || isPrimary)) {
+            if (onThisScreen && model.visible && !model.voiceOnlyMinimal && !model.driveRealCursor) || (model.confirm != nil && (onThisScreen || isPrimary)) {
                 let clampedX = min(max(190, center.x), max(190, size.width - 190))
                 let clampedY = min(max(64, center.y + Theme.Buddy.pillGap + 15), max(64, size.height - 52))
                 PillContent(model: model, time: pose.time)
@@ -258,6 +269,89 @@ struct InkLayer: View {
         let box = CGRect(x: x, y: y, width: w, height: h)
         c.fill(Path(roundedRect: box, cornerRadius: h / 2), with: .color(color))
         c.draw(t, in: box.insetBy(dx: 10, dy: 5))
+    }
+}
+
+/// Minimal Skydive-style floating caption & 1-click Stop bar.
+/// Shows real-time transcript, action step, or final summary cleanly without voice chatter.
+struct SkydiveCaptionBar: View {
+    @ObservedObject var model: BuddyModel
+    let time: Double
+
+    private var activeCaption: String {
+        if let b = model.bubble, !b.text.isEmpty {
+            let n = b.visible(at: time)
+            return String(b.text.prefix(max(1, n)))
+        }
+        switch model.state {
+        case .listening: return "正在聆听… 说完自动执行"
+        case .thinking: return "正在思考…"
+        case .working:
+            let raw = model.labelText.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (raw.isEmpty || raw == "Working") ? "正在操作…" : raw
+        case .done: return "已完成"
+        case .error:
+            let raw = model.labelText.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (raw.isEmpty || raw == "Error") ? "执行受阻" : raw
+        case .paused: return "已暂停"
+        case .waiting: return "等待确认"
+        case .idle: return ""
+        }
+    }
+
+    private var isBusy: Bool {
+        model.state == .listening || model.state == .thinking || model.state == .working
+    }
+
+    private var dotColor: Color {
+        switch model.state {
+        case .error: return Theme.Palette.cutaway
+        case .done: return Theme.Palette.landed
+        case .waiting: return Theme.Palette.hold
+        default: return VivicBrandStyle.sky
+        }
+    }
+
+    var body: some View {
+        let text = activeCaption
+        if !text.isEmpty {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 7, height: 7)
+                Text(text)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 420, alignment: .leading)
+                if isBusy {
+                    Button {
+                        model.onStop?()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 9, weight: .bold))
+                            Text("停止")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Theme.Palette.cutaway))
+                    }
+                    .buttonStyle(.plain)
+                    .help("停止当前任务（或连按两下 Esc）")
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 0.6))
+            .shadow(color: Color.black.opacity(0.16), radius: 14, y: 6)
+            .opacity(model.bubble?.opacity(at: time) ?? 1.0)
+            .animation(Theme.Motion.snappy, value: model.state)
+        }
     }
 }
 

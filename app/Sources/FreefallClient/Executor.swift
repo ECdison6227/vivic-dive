@@ -184,6 +184,21 @@ public final class Executor {
     /// Full-screen Drive mode: allow `#N` element execution against the current frontmost app
     /// (verified strictly against frontmost pid + live snapshot so switching apps never clicks wrong windows).
     public var allowFrontmostElements = false
+    /// When true in Drive mode, smoothly glides the real macOS system cursor along a
+    /// minimum-jerk curved arc (Skydive / OpenDive feel) instead of teleporting in 1 frame.
+    /// Off by default so unit tests asserting exact planned OSEvent sequences stay deterministic.
+    public var smoothDriveGlide = false
+    /// Checked on every step of a smooth Drive glide and right before posting any OS event
+    /// (especially mouseDown) so user takeover aborts atomically before clicking.
+    public var shouldAbort: () -> Bool = { false }
+    /// Called on the executor queue whenever Drive finishes a pointer glide/click at a global point.
+    public var onDrivePointer: ((CGPoint, Bool) -> Void)?
+    /// Screen bounds lookup used to clamp intermediate curved-arc points inside display edges
+    /// so smooth cursor glides never clip macOS Hot Corners, Dock edges, or fullscreen menu bars.
+    public var screenBoundsAt: (CGPoint) -> CGRect? = { point in
+        let rects = Displays.all().map { CGRect(x: $0.x, y: $0.y, width: $0.widthPt, height: $0.heightPt) }
+        return rects.first(where: { $0.contains(point) }) ?? rects.first
+    }
     /// How long drive mode waits for the target to come forward after a click.
     public var frontmostWait: Double = 0.5
     /// How long `axType` polls `AXValue` after an AX write returns success, so
@@ -278,7 +293,22 @@ public final class Executor {
             }
             let t = clock.now()
             do {
+                if smoothDriveGlide, let first = planned.first, first.kind == .mouseMove,
+                   let tx = first.x, let ty = first.y {
+                    let targetPt = CGPoint(x: tx, y: ty)
+                    try glideSystemCursor(to: targetPt, flags: first.flags)
+                }
+                if shouldAbort() {
+                    releaseAll()
+                    return ExecOutcome(ok: false, error: "interrupted", via: "hid-events", planned: planned, cursor: cursor)
+                }
                 try postAll(planned, to: .system)
+                if let cursor {
+                    let clicked = planned.contains(where: { $0.kind == .mouseDown })
+                    onDrivePointer?(cursor, clicked)
+                }
+            } catch is DriveAbort {
+                return ExecOutcome(ok: false, error: "interrupted", via: "hid-events", planned: planned, cursor: cursor)
             } catch {
                 return ExecOutcome(ok: false, error: "\(error)", via: "hid-events", planned: planned, cursor: cursor)
             }
@@ -288,9 +318,73 @@ public final class Executor {
         }
     }
 
+    /// Pure minimum-jerk curved arc points from `start` to `end`, clamped `inset` points inside
+    /// `bounds` on intermediate frames so glides never clip macOS Hot Corners or Dock edges.
+    public static func minimumJerkArc(from start: CGPoint, to end: CGPoint, bounds: CGRect?,
+                                      steps: Int, inset: CGFloat = 8) -> [CGPoint] {
+        let count = max(1, steps)
+        let dx = end.x - start.x, dy = end.y - start.y
+        let distance = hypot(dx, dy)
+        guard distance > 1, count > 1 else { return [end] }
+        let nx = -dy / distance, ny = dx / distance
+        let bow = min(30.0, distance * 0.06)
+        let safeRect: CGRect? = bounds.flatMap { b in
+            let r = b.insetBy(dx: inset, dy: inset)
+            return (r.width > 10 && r.height > 10) ? r : nil
+        }
+        var pts: [CGPoint] = []
+        pts.reserveCapacity(count)
+        for i in 1...count {
+            if i == count {
+                pts.append(end)
+                continue
+            }
+            let u = Double(i) / Double(count)
+            // Minimum-jerk polynomial: 0 velocity & 0 acceleration at both endpoints.
+            let e = u * u * u * (10 - 15 * u + 6 * u * u)
+            let arc = sin(.pi * e) * bow
+            var px = start.x + dx * e + nx * arc
+            var py = start.y + dy * e + ny * arc
+            if let r = safeRect {
+                px = min(max(r.minX, px), r.maxX)
+                py = min(max(r.minY, py), r.maxY)
+            }
+            pts.append(CGPoint(x: px, y: py))
+        }
+        return pts
+    }
+
+    private enum DriveAbort: Error { case interrupted }
+
+    private func glideSystemCursor(to target: CGPoint, flags: UInt64) throws {
+        let cur = pointerLocation()
+        let start = CGPoint(x: cur.x, y: cur.y)
+        let distance = hypot(target.x - start.x, target.y - start.y)
+        guard distance > 6 else { return }
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let duration = reduced ? 0.0 : min(0.22, 0.19 * log(1.0 + distance / 150.0) / log(5.0))
+        let steps = duration <= 0.01 ? 1 : max(4, min(22, Int(duration * 75.0)))
+        let pts = Self.minimumJerkArc(from: start, to: target, bounds: screenBoundsAt(target), steps: steps)
+        let stepUs = steps > 1 ? useconds_t((duration / Double(steps)) * 1_000_000) : 0
+        for (idx, p) in pts.enumerated() {
+            if shouldAbort() {
+                throw DriveAbort.interrupted
+            }
+            try poster.post(OSEvent(.mouseMove, x: Double(p.x), y: Double(p.y), flags: flags), to: .system)
+            postedCount += 1
+            lastPoint = p
+            if idx + 1 < pts.count && stepUs > 0 {
+                usleep(stepUs)
+            }
+        }
+    }
+
     func postAll(_ evs: [OSEvent], to target: PostTarget) throws {
         do {
             for e in evs {
+                if shouldAbort() {
+                    throw DriveAbort.interrupted
+                }
                 try poster.post(e, to: target)
                 if e.kind != .sleep { postedCount += 1 }
                 let at = e.x.flatMap { x in e.y.map { CGPoint(x: x, y: $0) } }
@@ -631,10 +725,59 @@ public final class Executor {
                 }
             }
         case .app(let path):
-            ws.openApplication(at: URL(fileURLWithPath: path), configuration: cfg) { _, e in
+            let appURL = URL(fileURLWithPath: path)
+            let bundleName = appURL.lastPathComponent.lowercased()
+            let running = ws.runningApplications.first { app in
+                guard !app.isTerminated, let b = app.bundleURL else { return false }
+                return b.standardizedFileURL == appURL.standardizedFileURL
+                    || b.lastPathComponent.lowercased() == bundleName
+            }
+            let targetURL = running?.bundleURL ?? appURL
+            if let running, activate {
+                running.unhide()
+                _ = running.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                // If the running app already has a visible normal window on screen, activation
+                // alone brings it forward in ~5ms (avoiding 5s LaunchServices stalls on Cryptex apps).
+                let hasVisibleWindow: Bool = {
+                    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+                    return list.contains { w in
+                        (w[kCGWindowOwnerPID as String] as? pid_t) == running.processIdentifier
+                            && (w[kCGWindowLayer as String] as? Int ?? -1) == 0
+                            && ((w[kCGWindowBounds as String] as? [String: CGFloat])?["Height"] ?? 0) > 60
+                    }
+                }()
+                if hasVisibleWindow { return nil }
+                // Running with 0 visible windows (e.g. Safari/TextEdit closed all windows):
+                // `/usr/bin/open -a` triggers macOS reopen cleanly in ~120ms and creates a window.
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                proc.arguments = ["-a", targetURL.path]
+                if (try? proc.run()) != nil {
+                    proc.waitUntilExit()
+                    if proc.terminationStatus == 0 { return nil }
+                }
+            }
+            ws.openApplication(at: targetURL, configuration: cfg) { _, e in
                 failed = e != nil
                 done.signal()
             }
+            if done.wait(timeout: .now() + 5) == .timedOut { return "open_timeout" }
+            if failed {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                proc.arguments = activate ? ["-a", targetURL.path] : ["-g", "-a", targetURL.path]
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                    if proc.terminationStatus == 0 { return nil }
+                } catch {}
+                if let running, activate {
+                    running.unhide()
+                    if running.activate(options: [.activateAllWindows, .activateIgnoringOtherApps]) { return nil }
+                }
+                return "open_failed"
+            }
+            return nil
         case .folder(let path):
             // Finder, never the folder's default handler: a folder only ever shows in Finder.
             guard let finder = ws.urlForApplication(withBundleIdentifier: "com.apple.finder") else { return "open_failed" }
@@ -704,6 +847,21 @@ public final class Executor {
         }
         let t = clock.now()
         if let err = performOpen(target, mode == .drive) { return fail(err) }
+        // In Drive mode, briefly wait until the opened app becomes frontmost (bounded <=0.65s)
+        // so the very next screenshot already shows the target app window instead of triggering
+        // a redundant second `open` turn.
+        if mode == .drive, case .app(let path) = target {
+            let bundleName = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+            let targetPID = Apps.find(bundleName)?.processIdentifier
+            let deadline = Date().addingTimeInterval(0.65)
+            while Date() < deadline && !shouldAbort() {
+                let front = frontmostPID()
+                if let targetPID, front == targetPID { break }
+                if targetPID == nil, let f = Apps.frontmost,
+                   f.bundleURL?.standardizedFileURL.path == URL(fileURLWithPath: path).standardizedFileURL.path { break }
+                usleep(40_000)
+            }
+        }
         // Background opens without bringing the app forward, so nothing says
         // where the next keys go: a `press cmd+l` straight after `open
         // "Safari"` came back as no_target_app, or went to the app used before.

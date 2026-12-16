@@ -49,6 +49,7 @@ from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
 from .prompt import build_context, system_prompt
+from .som import render_som
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 # How long a run or batch that ends on an error, a cancel or a closed
@@ -170,10 +171,25 @@ def global_shortcut(cmd: Command, platform: str | None = None) -> bool:
 
 def same_app(opened: str, front: str) -> bool:
     """Is `front` (the frontmost app's name) what `open "opened"` asked for?
-    Loose: "Chrome" matches "Google Chrome"; a folder opens in Finder."""
+    Loose: "Chrome" matches "Google Chrome"; a folder opens in Finder; localized
+    Chinese macOS app names ("计算器", "文本编辑", "微信", "系统设置") match their
+    English bundle names ("Calculator", "TextEdit", "WeChat", "System Settings")."""
     a = opened.strip().lower().removesuffix(".app").strip()
     b = front.strip().lower().removesuffix(".app").strip()
-    return bool(a and b) and (a in b or b in a or b == "finder")
+    if not (a and b):
+        return False
+    if a in b or b in a or b == "finder" or b == "访达":
+        return True
+    from ..instant import _ZH_APP_ALIASES
+
+    def _canonical(name: str) -> str:
+        for zh, en in _ZH_APP_ALIASES.items():
+            if name == zh.lower() or name == en.lower():
+                return en.lower()
+        return name
+
+    ca, cb = _canonical(a), _canonical(b)
+    return ca in cb or cb in ca
 
 
 @dataclass
@@ -269,6 +285,7 @@ class Brain:
         self._focus: dict | None = None  # planned keyboard focus, None = unknown
         self._client_stale = False  # a line planned this turn moves focus: the client's report is old
         self._planned_held: set[str] = set()  # keys held once the planned lines have run
+        self._planned_app: str | None = None  # app opened earlier in this same planned batch
         self._hold_points: dict[int, tuple[int, int] | None] = {}  # id(hold mouse line) -> where it presses
         self._held_at: tuple[int, int] | None = None  # where the held mouse button went down
         self._focus_moved_t = 0.0  # monotonic time the last focus-moving line ran
@@ -318,6 +335,9 @@ class Brain:
         self._model_failed = False  # the last turn ended because the model call failed
         self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
+        self._no_change_streak = 0
+        self._escalate_thinking = False
+        self._escalated_this_streak = False
         self._showed = False  # guide: this turn had a line that was not refused
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
         # Mouse drawing this turn (commands.MAX_STROKES_PER_TURN, MAX_STROKE_POINTS):
@@ -689,6 +709,31 @@ class Brain:
                 # dialog whose default button takes it.
                 el = a.get("element") if v == "el_press" else (targets[0] if targets else None)
                 self._focus = el if el and el.get("role") in TEXT_ROLES else None
+            elif v == "open":
+                self._planned_app = a.get("text")
+                self._focus = None
+            elif v == "press":
+                # Browser address-bar / new-tab shortcuts (Cmd+L, Cmd+T on macOS; Ctrl+L, Ctrl+T
+                # elsewhere) deterministically focus the browser's URL text field so an immediate
+                # `type "https://..."` + `press return` does not falsely trigger unknown-focus confirmation.
+                # Likewise, editing keys (Cmd+A, Ctrl+A, Backspace, Left/Right) inside an already-focused
+                # text field keep focus inside that text field so clearing a search box never asks to confirm.
+                keys_set = {k.lower() for k in a.get("keys", [])}
+                from ..instant import is_browser
+
+                active_app = self._planned_app or self.frontmost_app() or self._opened
+                if keys_set in ({"cmd", "l"}, {"cmd", "t"}, {"control", "l"}, {"control", "t"}) and is_browser(
+                    active_app
+                ):
+                    self._focus = {"role": "AXTextField", "title": "Address bar"}
+                elif (
+                    self._focus is not None
+                    and self._focus.get("role") in TEXT_ROLES
+                    and keys_set in ({"cmd", "a"}, {"control", "a"}, {"backspace"}, {"left"}, {"right"})
+                ):
+                    pass  # stays inside the focused text field
+                else:
+                    self._focus = None
             else:
                 self._focus = None
         return {"targets": targets, "held": held}
@@ -1201,6 +1246,7 @@ class Brain:
         # their time against the client's reports instead.
         self._client_stale = False
         self._planned_held = set(self.gate.held)
+        self._planned_app = None
         table = self.table
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -1249,7 +1295,12 @@ class Brain:
             **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
         )
         self.feedback = []
-        images = list(frames) + self.extra_images
+        # Render off-screen cyan Set-of-Mark #N boxes onto a planner-only copy of the
+        # newest frame whenever an AX element table matches this frame (never mutates ring).
+        planner_frames = list(frames)
+        if table and planner_frames:
+            planner_frames[-1] = render_som(planner_frames[-1], table)
+        images = planner_frames + self.extra_images
         self.extra_images = []
         prompt = system_prompt(
             self.space,
@@ -1306,6 +1357,12 @@ class Brain:
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan and not self.cfg.guide:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
+        escalate = self._escalate_thinking
+        self._escalate_thinking = False
+        prev_thinking = getattr(self.provider, "thinking_override", None)
+        has_thinking_toggle = hasattr(self.provider, "thinking_override")
+        if has_thinking_toggle:
+            self.provider.thinking_override = True if escalate else False
         stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
         line_start: float | None = None
         stopped = False
@@ -1391,6 +1448,8 @@ class Brain:
                     await aclose()
                 except Exception:
                     pass
+            if has_thinking_toggle:
+                self.provider.thinking_override = prev_thinking
         pt = getattr(self.provider, "timing", None)
         ttft = None
         if pt is not None and pt.first_token_at is not None:
@@ -1515,6 +1574,11 @@ class Brain:
             changed = await self.ring.wait_change_after(
                 self._last_dispatch_t, self.cfg.app_response_timeout_s, client_t=client_t
             )
+            if changed is not None:
+                # Brief post-change quiet check (~120ms) so fast animations/menus settle before next capture.
+                await self.ring.wait_change_after(changed.t, 0.12)
+                self._no_change_streak = 0
+                self._escalated_this_streak = False
             moved = self._moved_since_mutation(client_t)
             if changed is None and not moved and self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
@@ -1531,6 +1595,12 @@ class Brain:
                         f"No visible screen change after {cmd.as_written}. "
                         "Verify the target position or try a different control."
                     )
+                if no_change:
+                    self._no_change_streak += 1
+                    if self._no_change_streak >= 2 and not self._escalated_this_streak:
+                        # Single-turn reasoning escalation on stuck streak (capped once per streak).
+                        self._escalate_thinking = True
+                        self._escalated_this_streak = True
             self._last_mutating_cmd = None
         return no_change
 
