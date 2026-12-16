@@ -98,7 +98,7 @@ struct SettingsView: View {
                 .foregroundStyle(P.ink)
 
             fieldRow(label: "接口地址") {
-                TextField("https://api.edsionc.top/v1", text: $visionURL)
+                TextField("例如 https://api.edsionc.top/v1", text: $visionURL)
                     .font(T.mono)
                     .textFieldStyle(.roundedBorder)
             }
@@ -144,7 +144,7 @@ struct SettingsView: View {
                     .font(T.headline)
                     .foregroundStyle(P.ink)
                 Spacer()
-                Text("选填")
+                Text("开全双工语音时填写")
                     .font(T.caption)
                     .foregroundStyle(P.ink3)
             }
@@ -272,6 +272,23 @@ struct SettingsView: View {
             errorNote = "请先填写视觉模型接口地址"
             return
         }
+        guard let parsedVision = URL(string: cleanURL),
+              let vScheme = parsedVision.scheme?.lowercased(),
+              let vHost = parsedVision.host, !vHost.isEmpty,
+              vScheme == "https" || (vScheme == "http" && Disclosure.isLoopback(host: vHost)) else {
+            errorNote = "远端视觉地址请使用 https://（仅本机允许 http://）"
+            return
+        }
+        let cleanVoice = voiceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanVoice.isEmpty {
+            guard let parsedVoice = URL(string: cleanVoice),
+                  let aScheme = parsedVoice.scheme?.lowercased(),
+                  let aHost = parsedVoice.host, !aHost.isEmpty,
+                  aScheme == "wss" || aScheme == "https" || ((aScheme == "ws" || aScheme == "http") && Disclosure.isLoopback(host: aHost)) else {
+                errorNote = "远端语音地址请使用 wss://（仅本机允许 ws://）"
+                return
+            }
+        }
         guard hasVisionKey || !visionKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             errorNote = "请先填写视觉模型 API Key"
             return
@@ -280,7 +297,7 @@ struct SettingsView: View {
             visionURL: cleanURL,
             visionModel: visionModel,
             visionKey: visionKey.isEmpty ? nil : visionKey,
-            voiceURL: voiceURL,
+            voiceURL: cleanVoice,
             voiceKey: voiceKey.isEmpty ? nil : voiceKey
         )
         if ok {
@@ -288,8 +305,8 @@ struct SettingsView: View {
             voiceKey = ""
             replacingVisionKey = false
             replacingVoiceKey = false
-            savedNote = "已保存并重连"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onDone() }
+            savedNote = "已保存，正在连接…"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { onDone() }
         } else {
             errorNote = "写入钥匙串失败，请重试"
         }

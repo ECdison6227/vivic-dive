@@ -205,18 +205,21 @@ struct PopoverView: View {
     }
 
     private var liveRow: some View {
-        HStack(spacing: 10) {
+        let hasLiveErr = !state.live && (state.liveDetail?.isEmpty == false)
+        return HStack(spacing: 10) {
             Circle()
-                .fill(state.live ? P.landed : P.ink3.opacity(0.6))
+                .fill(state.live ? P.landed : (hasLiveErr ? P.cutaway : P.ink3.opacity(0.6)))
                 .frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 2) {
                 Text("全双工语音")
                     .font(T.label)
                     .foregroundStyle(P.ink)
-                Text(state.live ? (state.liveDetail ?? "已连接 · 直接说话，随时打断") : "开启后边聊边操作，连按两下 Esc 急停")
+                Text(state.live
+                     ? (state.liveDetail ?? "已连接 · 直接说话，随时打断")
+                     : (state.liveDetail ?? "开启后边聊边操作，连按两下 Esc 急停"))
                     .font(T.caption)
-                    .foregroundStyle(P.ink2)
-                    .lineLimit(1)
+                    .foregroundStyle(hasLiveErr ? P.cutaway : P.ink2)
+                    .lineLimit(2)
             }
             Spacer()
             Toggle("", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
@@ -325,7 +328,7 @@ struct PopoverView: View {
             Button("连接设置", action: openSettings).buttonStyle(LinkButton())
             Button("历史记录", action: openHistory).buttonStyle(LinkButton())
             Spacer()
-            Text("Esc ×2 急停").font(T.caption).foregroundStyle(P.ink3)
+            Text("连按两下 Esc 急停").font(T.caption).foregroundStyle(P.ink2)
             Button("退出") { NSApp.terminate(nil) }.buttonStyle(LinkButton())
         }
     }

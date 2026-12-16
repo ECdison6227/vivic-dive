@@ -843,14 +843,15 @@ final class AppState: ObservableObject {
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
-            if let err = l.error, !err.isEmpty {
+            let errText = l.error?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let err = errText, !err.isEmpty {
                 self.liveDetail = err
+                if !l.on && self.live { self.endLive(notify: false, keepError: true) }
             } else if l.on {
                 self.liveDetail = "已连接 · 直接说话，随时打断"
             } else {
-                self.liveDetail = nil
+                if self.live { self.endLive(notify: false) } else { self.liveDetail = nil }
             }
-            if !l.on && self.live { self.endLive(notify: false) }
         }
         s.events.say = { [weak self] text in
             self?.demoSaid = text
@@ -978,6 +979,15 @@ final class AppState: ObservableObject {
             overlay.model.showError("Voice stays on this Mac: Live is off")
             return
         }
+        // Check Vivic Live voice key up front for non-loopback endpoints so the user gets an instant message.
+        let liveSpec = LiveProviders.forApp(liveProvider)
+        if liveSpec.lowercased().hasPrefix("vivic:"), !keyIsSaved("VIVIC_VOICE_KEY") {
+            let host = URL(string: vivicVoiceURL)?.host ?? ""
+            if host.isEmpty || !Disclosure.isLoopback(host: host) {
+                liveDetail = "请先在「连接设置」填入 Vivic Live 语音密钥"
+                return
+            }
+        }
         // The Live model's company must be in what the user accepted; if it
         // is new, ask first (accepting turns Live on). No audio or frame before.
         guard consent.covers(recipients(includeLive: true)) else {
@@ -1022,10 +1032,10 @@ final class AppState: ObservableObject {
         overlay.model.setAura(phase: .listening, intensity: 0.65)
     }
 
-    func endLive(notify: Bool) {
+    func endLive(notify: Bool, keepError: Bool = false) {
         guard live else { return }
         live = false
-        liveDetail = nil
+        if !keepError { liveDetail = nil }
         mic.stop()
         session?.duplexAudio.stopMic()
         if notify { session?.stopLive() }

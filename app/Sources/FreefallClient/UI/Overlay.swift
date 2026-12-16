@@ -83,8 +83,8 @@ struct OverlayRootView: View {
             .frame(width: size.width, height: size.height)
             .allowsHitTesting(false)
 
-            // Clickable top Vivic Cloud beneath the menu bar: calm subtle presence when idle, expressive when active.
-            if isPrimary && (isLiveActive || model.visible) {
+            // Clickable top Vivic Cloud beneath the menu bar: shown & clickable while active (never blocks browser tabs when idle).
+            if isPrimary && isLiveActive {
                 PresenceDotView(
                     phase: model.auraPhase,
                     micLevel: model.micLevel,
@@ -92,13 +92,13 @@ struct OverlayRootView: View {
                     time: pose.time,
                     active: true
                 )
-                .opacity(isLiveActive ? 1.0 : 0.78)
-                .contentShape(Rectangle().inset(by: -8))
+                .contentShape(Rectangle().inset(by: -6))
                 .onTapGesture { model.onCloudTap?() }
                 .background(GeometryReader { g in
                     Color.clear.preference(key: CloudFrameKey.self, value: g.frame(in: .named("overlay")))
                 })
-                .position(x: size.width / 2, y: 40)
+                .onDisappear { model.cloudRect = nil }
+                .position(x: size.width / 2, y: 36)
             }
 
             // Keep desktop spotless: NEVER draw red ovals or text on every normal click.
@@ -184,6 +184,7 @@ struct OverlayRootView: View {
             model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
         }
         .onPreferenceChange(CloudFrameKey.self) { r in
+            guard isPrimary else { return }
             model.cloudRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
         }
         .accessibilityHidden(model.confirm == nil)

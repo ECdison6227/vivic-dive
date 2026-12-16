@@ -163,6 +163,9 @@ class VivicLiveBackend:
                 ),
                 timeout=self.connect_timeout_s,
             )
+        except websockets.exceptions.InvalidStatus:
+            # Server replied (e.g. HTTP 401/403 bad key): do not waste time retrying direct.
+            raise
         except Exception:
             if proxy is None:
                 raise
