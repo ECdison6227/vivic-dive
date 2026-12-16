@@ -374,6 +374,7 @@ class LiveAgent:
         self._claimed_fast_rev: int = -1
         self._claimed_fast_at: float = -100.0
         self._claimed_fast_text: str = ""
+        self._claimed_fast_task_id: int | None = None
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
@@ -585,15 +586,17 @@ class LiveAgent:
                         self._claimed_fast_text = clean_utt
                         await s.emit_aura("acting", intensity=0.82, detail=clean_utt[:24])
                         try:
-                            s.start_instant(clean_utt, fast_intent, mode=None, decider=None, user=True)
+                            started = s.start_instant(clean_utt, fast_intent, mode=None, decider=None, user=True)
+                            self._claimed_fast_task_id = started.get("task_id") if isinstance(started, dict) else None
                             push = getattr(self.backend, "push_thinking", None)
                             if push is not None:
                                 await push(
-                                    f"[已瞬时完成] 用户说「{clean_utt}」，本地已直接执行完毕，无需再调用 operate，也无需语音重复播报。"
+                                    f"[已瞬时派发] 用户说「{clean_utt}」，本地快通道已直接执行，若无报错无需再调用 operate。"
                                 )
                             return
                         except Exception:
                             self._claimed_fast_rev = -1
+                            self._claimed_fast_task_id = None
                 await s.emit_aura("thinking", intensity=0.65, detail=clean_utt[-24:])
         elif ev.kind == "transcript_out":
             self.agent_text += ev.text
@@ -971,13 +974,16 @@ class LiveAgent:
             }
         if not intent.strip():
             return {"ok": False, "error": "缺少操作意图 intent"}
-        # Deduplicate against zero-LLM fast-path already claimed for this exact utterance_rev.
+        # Deduplicate against zero-LLM fast-path claimed for this utterance_rev,
+        # UNLESS the fast-path task itself failed/stopped (allow vision planner to recover cleanly).
         if (
             op in ("new", "insert")
             and self._claimed_fast_rev == s.ledger.utterance_rev
             and 0 <= (s.clock.now() - self._claimed_fast_at) <= 4.5
+            and (self._claimed_fast_task_id is None or self._claimed_fast_task_id not in s.stopped)
         ):
             self._claimed_fast_rev = -1
+            self._claimed_fast_task_id = None
             return {
                 "ok": True,
                 "already_done": True,

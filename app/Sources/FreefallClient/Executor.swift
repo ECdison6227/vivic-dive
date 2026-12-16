@@ -819,6 +819,11 @@ public final class Executor {
             guard let p = center, let m = mapping, let shot = m.toShot(Double(p.x), Double(p.y)) else {
                 return fail("no_frame_mapping")
             }
+            // In full-screen Drive mode, refuse fallback HID click if another process's window/notification covers the target.
+            if targetApp == nil && allowFrontmostElements,
+               let topPID = Apps.pidAt(p, excluding: [ownPID]), topPID != pid {
+                return fail("off_target_window")
+            }
             switch c {
             case .click: return execute(.click(x: shot.x, y: shot.y, button: .left, count: 1), mapping: m)
             default: return execute(c, mapping: m)
