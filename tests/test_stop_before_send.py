@@ -379,6 +379,7 @@ def test_a_skipped_click_does_not_move_the_click_time():
     changes = brain._changes_at_mutation
     assert brain._last_dispatch_t == first.dispatched_t
     gate.hook = lambda kw: stop_on(brain, "interrupt")
+    time.sleep(0.02)  # ensure Windows 15.6ms monotonic clock advances between dispatches
     skipped = dispatch(brain, "click 20 20")
     assert skipped.extra["skipped"] == "interrupted" and skipped.dispatched_t > first.dispatched_t
     assert brain._last_dispatch_t == first.dispatched_t  # the click that ran, not the skipped one
