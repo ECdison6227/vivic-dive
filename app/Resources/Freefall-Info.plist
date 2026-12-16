@@ -35,7 +35,7 @@
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Vivic Dive needs Screen Recording so it can see your screen and operate apps accurately.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Vivic Dive listens to your voice so you can control your Mac hands-free.</string>
+	<string>Vivic Dive listens when you click the mic or hold the talk shortcut so you can speak commands to your Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Vivic Dive uses on-device Apple Speech recognition so Chinese and English voice commands work locally without cloud audio keys.</string>
 	<key>NSAppleEventsUsageDescription</key>

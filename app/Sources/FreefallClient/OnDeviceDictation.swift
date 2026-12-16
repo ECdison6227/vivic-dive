@@ -57,6 +57,30 @@ public final class OnDeviceDictation {
         return stripped
     }
 
+    public enum DictationAction: Equatable, Sendable {
+        case partial
+        case stop
+        case submit
+        case ignore
+    }
+
+    public static let offlineDictationGuide = "请先在「系统设置 → 键盘 → 听写」开启中文离线听写，或直接打字输入"
+
+    /// Decides what to do with a streaming partial or finalized transcript.
+    /// - Streaming partials only trigger `.stop` for unmistakable emergency words while a task is busy.
+    /// - Finalized stop words stop an active task, or are quietly ignored when idle (never sent as a task).
+    public static func resolveAction(text: String, isFinal: Bool, isTaskBusy: Bool) -> DictationAction {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return .ignore }
+        if !isFinal {
+            return (isTaskBusy && isImmediatePartialStopWord(clean)) ? .stop : .partial
+        }
+        if isExactStopWord(clean) {
+            return isTaskBusy ? .stop : .ignore
+        }
+        return .submit
+    }
+
     public static func isExactStopWord(_ text: String) -> Bool {
         let s = normalize(text)
         return !s.isEmpty && exactStopWords.contains(s)
@@ -156,7 +180,7 @@ public final class OnDeviceDictation {
                         self.lastTranscript = text
                         // Only fire mid-sentence stop on unmistakable emergency words while a task is active;
                         // phrases like "暂停" / "停一下" wait for finalization so "暂停音乐" is never cut off.
-                        if !result.isFinal && self.isTaskBusy() && Self.isImmediatePartialStopWord(text) {
+                        if !result.isFinal && Self.resolveAction(text: text, isFinal: false, isTaskBusy: self.isTaskBusy()) == .stop {
                             self.delivered = true
                             self.stopInternal(deliverPending: false)
                             self.onStopWord?(text)
@@ -210,12 +234,13 @@ public final class OnDeviceDictation {
         delivered = true
         let text = lastTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         stopInternal(deliverPending: false)
-        if !text.isEmpty {
-            if isTaskBusy() && Self.isExactStopWord(text) {
-                onStopWord?(text)
-            } else {
-                onFinal?(text)
-            }
+        switch Self.resolveAction(text: text, isFinal: true, isTaskBusy: isTaskBusy()) {
+        case .stop:
+            onStopWord?(text)
+        case .submit:
+            onFinal?(text)
+        case .ignore, .partial:
+            onFinal?("")
         }
     }
 

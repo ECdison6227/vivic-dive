@@ -13,8 +13,8 @@
 
 ### 核心特性（v0.6.0）
 
-- **单 Key 极简上手，开箱即用**：只需填写 **1 组** 视觉模型接口地址与 API Key（兼容百炼 `qwen3-vl-plus`、`DeepSeek-V4.1-Flash` 及任意 OpenAI 格式网关），无需第二把语音密钥；自动为国产推理模型关闭默认思考链（亚秒级单轮响应），连续无变化时才自动单轮开启深度推理兜底。
-- **本机离线中文语音 + Skydive 极简字幕**：内置 Apple Silicon 原生端侧中文语音识别（`SFSpeechRecognizer`，点一下开始说话、说完停顿自动执行，无需长按快捷键、零下载、零误打断），支持精确中文急停词（“停 / 停一下 / 别动 / 暂停”）与实体 `Esc × 2` 双重急停；默认以屏幕底部轻量字幕条与圈注反馈，不啰嗦念稿。如需全双工连续语音通话，可在设置中一键展开选配 [Vivic Live](https://github.com/ECdison6227/vivic-live)。
+- **单 Key 极简上手，开箱即用**：只需填写 **1 组** 视觉模型接口地址与 API Key（支持兼容 OpenAI 格式的旗舰视觉模型，如 `qwen4-max`、`DeepSeek-V4.1-Flash` 或百炼模型；注：密集连续点击场景下优先选高准确度旗舰模型，`qwen3-vl-plus` 关思考后在密集按钮上不建议作为主力），无需第二把语音密钥；自动为国产推理模型关闭默认思考链，连续无变化时才自动单轮开启深度推理兜底。
+- **本机离线中文语音 + Skydive 极简字幕**：内置 Apple Silicon 原生端侧中文语音识别（`SFSpeechRecognizer`，点一下开始说话、说完停顿自动执行，无需长按快捷键，也无需云端语音 Key；若系统尚未启用中文离线听写，界面会直接提示在「系统设置 → 键盘 → 听写」开启或改用打字），支持分级中文急停词（流式中途仅对「停下 / 别动 / 停停停」等无歧义急停词即时拦截，「暂停 / 停一下」等整句说完判断，防止误杀「暂停音乐」）与实体 `Esc × 2` 双重急停；默认以屏幕底部轻量字幕条与圈注反馈，不啰嗦念稿。如需全双工连续语音通话，可在设置中一键展开选配 [Vivic Live](https://github.com/ECdison6227/vivic-live)。
 - **真光标平滑弧线 + AX/Set-of-Mark 精准操控**：前台操控模式直接驱动 macOS 系统真光标沿最小急动度微弧平滑移动（自动避让屏幕触发角与程序坞边缘，用户触碰鼠标或键盘瞬间在点击前原子让权），告别“双光标瞬移”；结合全屏前台应用辅助功能 `#N` 控件表与离屏青色 Set-of-Mark 编号框，以及 `Cmd+T / Cmd+L / Cmd+Tab` 等原生快捷键连招。
 - **macOS 旗舰打磨 + Windows 协议兼容（实验预览）**：旗舰体验面向 macOS 14+（Apple Silicon 独立 `.dmg` 安装包内置 Python 运行环境）；Windows 端保留协议与无头客户端兼容及 CI 测试（未做实机桌面 UI 验收，标记为实验预览）。
 
@@ -35,10 +35,10 @@ open app/build/VivicDive.app    # 点击菜单栏图标：点一下麦克风说�
 **环境变量配置**（终端/开发模式，详见 `.env.example`）：
 
 ```bash
-export DASHSCOPE_API_KEY="your-dashscope-key"       # 阿里云百炼视觉模型密钥（推荐 dashscope:qwen3-vl-plus）
-# 或自定义 OpenAI 兼容网关：
 export OPENAI_COMPATIBLE_BASE_URL="https://your-gateway.example.com/v1"
-export OPENAI_COMPATIBLE_API_KEY="your-gateway-key"
+export OPENAI_COMPATIBLE_API_KEY="your-gateway-key"     # 推荐填支持视觉与关思考的旗舰模型（如 qwen4-max）
+# 或阿里云百炼密钥（注：qwen3-vl-plus 关思考后密集点击易偏位，不推荐作为主力）：
+export DASHSCOPE_API_KEY="your-dashscope-key"
 # 可选：启用 Vivic Live 全双工语音通话时填写
 export VIVIC_VOICE_KEY="your-vivic-live-key"
 ```
@@ -102,7 +102,7 @@ flowchart LR
   </picture>
 </p>
 
-- **Native macOS app.** A menu-bar app with push to talk (hold the talk shortcut, ⌃Space by default), an on-screen companion that shows where it is about to act, and four input modes: Dry-run, Background (works inside another app while your pointer stays put), Drive, and Guide (explains, points and draws, never acts). See [The macOS app](#the-macos-app).
+- **Native macOS app.** A menu-bar app with click-to-talk on-device Apple Speech recognition in single-key mode (or optional hold-to-talk shortcut), real system-cursor smooth control in Drive mode with a bottom caption bar, and four input modes: Dry-run, Background (works inside another app while your pointer stays put), Drive, and Guide (explains, points and draws, never acts). See [The macOS app](#the-macos-app).
 - **Spoken replies, off by default.** Answers are written on screen. Turn on Speak replies (Settings > Voice) and every reply is spoken as it arrives, on your Mac with no key and no network. An OpenAI voice is optional. The talk shortcut (⌃Space by default) or Esc stops it at once.
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. Or your ChatGPT plan, with no API key, through the Codex CLI you already signed in with. No vendor SDKs; every adapter is a thin HTTP client.
 - **Continuous screen.** ScreenCaptureKit capture that only sends changed frames, downscaled and timestamped. Retina and multi-display aware. Hide any app from capture with `--exclude-app <bundle id>`.

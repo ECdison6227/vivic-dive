@@ -1,7 +1,7 @@
-# CodeQL on every pull request, every push to main and weekly, for every
-# language here that CodeQL reads: Python, Rust, Swift and the workflows
-# themselves. Results go to code scanning. Required checks: codeql-python,
-# codeql-rust, codeql-swift, codeql-actions.
+# CodeQL on every pull request, every push to main and weekly for Python, Rust
+# and GitHub Actions workflows. Swift CodeQL (`codeql-swift`) is manual-only via
+# workflow_dispatch to avoid hosted macOS runner queue cancellations on push.
+# Automatic checks: codeql-python, codeql-rust, codeql-actions.
 name: CodeQL
 
 on:

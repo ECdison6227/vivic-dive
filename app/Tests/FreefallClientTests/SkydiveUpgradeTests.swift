@@ -52,5 +52,16 @@ struct SkydiveUpgradeTests {
         for task in ["暂停音乐", "停止计时器", "别动那个窗口", "停一下再帮我查天气", "打开微信"] {
             #expect(!OnDeviceDictation.isExactStopWord(task), "Expected non-stop task: \(task)")
         }
+
+        // End-to-end action resolver: partial prefix vs final vs idle behavior
+        #expect(OnDeviceDictation.resolveAction(text: "暂停", isFinal: false, isTaskBusy: true) == .partial)
+        #expect(OnDeviceDictation.resolveAction(text: "停下", isFinal: false, isTaskBusy: true) == .stop)
+        #expect(OnDeviceDictation.resolveAction(text: "别动", isFinal: false, isTaskBusy: false) == .partial)
+        #expect(OnDeviceDictation.resolveAction(text: "停", isFinal: true, isTaskBusy: false) == .ignore)
+        #expect(OnDeviceDictation.resolveAction(text: "暂停", isFinal: true, isTaskBusy: true) == .stop)
+        #expect(OnDeviceDictation.resolveAction(text: "暂停音乐", isFinal: true, isTaskBusy: true) == .submit)
+        #expect(OnDeviceDictation.resolveAction(text: "别动那个窗口", isFinal: true, isTaskBusy: true) == .submit)
+        #expect(OnDeviceDictation.offlineDictationGuide.contains("系统设置"))
+        #expect(OnDeviceDictation.offlineDictationGuide.contains("听写"))
     }
 }

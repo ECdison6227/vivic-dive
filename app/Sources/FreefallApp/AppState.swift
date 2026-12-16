@@ -1234,10 +1234,9 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// True when the user should use Apple Silicon's built-in on-device Chinese speech recognizer
-    /// (Single-Key mode: no cloud OpenAI STT key and no external Whisper server configured).
-    private var prefersOnDeviceDictation: Bool {
-        !voiceLocal && speechModel.isEmpty && !keyIsSaved("OPENAI_API_KEY") && onDeviceDictation.isAvailableOnDevice
+    /// True when the user is in Single-Key mode (no cloud OpenAI STT key and no local Whisper server).
+    private var wantsOnDeviceDictation: Bool {
+        !voiceLocal && speechModel.isEmpty && !keyIsSaved("OPENAI_API_KEY")
     }
 
     /// Click-to-talk (or talk shortcut): uses Apple Silicon on-device Chinese speech in Single-Key
@@ -1250,7 +1249,12 @@ final class AppState: ObservableObject {
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
 
-        if prefersOnDeviceDictation {
+        if wantsOnDeviceDictation {
+            guard onDeviceDictation.isAvailableOnDevice else {
+                usingOnDeviceDictation = false
+                overlay.model.showError(OnDeviceDictation.offlineDictationGuide)
+                return
+            }
             usingOnDeviceDictation = true
             onDeviceDictation.isTaskBusy = { [weak self] in
                 guard let self else { return false }
