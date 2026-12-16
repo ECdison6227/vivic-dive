@@ -297,6 +297,7 @@ public final class BuddyModel: ObservableObject {
         guard previewing else { return }
         previewing = false
         holdUntil = nil
+        landing.removeAll()
         let home = followPointer
             ? CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
             : Self.homePosition
@@ -439,12 +440,12 @@ public final class BuddyModel: ObservableObject {
         }
         if let r = stateReset, t > r { stateReset = nil; set(state: .idle, text: "") }
         if let b = bubble, b.expired(at: t) { bubble = nil }
-        if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
         if ink.contains(where: { $0.until < t }) { ink.removeAll { $0.until < t } }
         if let h = holdUntil, t >= h { holdUntil = nil; velocity = .zero }
         if let r = ripple, t - r.time > 0.6 { ripple = nil }
         if let b = burstStart, t - b > 0.7 { burstStart = nil }
         pose = p
+        if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
     }
 }
 

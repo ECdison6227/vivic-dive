@@ -1333,7 +1333,11 @@ public final class ClientSession {
     func halt(nack scope: NackScope?) {
         let interruptPlan = scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
         planning = false
-        overlay?.model.cancelFlight()  // drop any in-flight cursor glide & pending click ripples immediately
+        if overlay?.model.previewing == true {
+            overlay?.model.cancelPreview()
+        } else {
+            overlay?.model.cancelFlight()  // drop any in-flight cursor glide & pending click ripples immediately
+        }
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
         insertPending = false
