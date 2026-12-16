@@ -190,7 +190,10 @@ public final class ClientSession {
         self.overlay = overlay
         executor = Executor(mode: config.mode, targetApp: config.targetApp, clock: clock)
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
+        let allowFrontAX = config.targetApp == nil && config.mode == .drive && !config.isPrivate
+        executor.allowFrontmostElements = allowFrontAX
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
+        simulation.allowFrontmostElements = allowFrontAX
         connection = BrainConnection(url: config.brainURL)
         history = FrameHistory(staleMs: config.staleMs)
         let browser: () -> URL? = { [weak self] in
@@ -623,7 +626,8 @@ public final class ClientSession {
     /// of the process instance the capture is bound to). One read at a time;
     /// the newest frame waiting goes next.
     func refreshElements(seq: UInt32, mapping: Mapping) {
-        guard config.targetApp != nil, !stopped else { return }
+        let allowFrontmost = config.targetApp == nil && config.mode == .drive && !config.isPrivate && AXPermission.trusted
+        guard (config.targetApp != nil || allowFrontmost), !stopped else { return }
         let bound = capturer?.bound
         if config.isPrivate && bound == nil { return }
         if readingElements {
@@ -632,10 +636,20 @@ public final class ClientSession {
         }
         readingElements = true
         let target = config.targetApp
+        let ownPID = ProcessInfo.processInfo.processIdentifier
         axWork.async { [weak self] in
             let t0 = Date()
-            let app = AXSearch.app(target: target, bound: bound)
-            let (entries, truncated) = ElementReader.table(of: app, mapping: mapping)
+            let app: NSRunningApplication?
+            let readLimit: Int
+            if target != nil {
+                app = AXSearch.app(target: target, bound: bound)
+                readLimit = ElementOrdering.defaultLimit
+            } else {
+                let front = Apps.frontmost
+                app = (front != nil && front?.processIdentifier != ownPID) ? front : nil
+                readLimit = 90
+            }
+            let (entries, truncated) = ElementReader.table(of: app, mapping: mapping, limit: readLimit)
             let ms = Date().timeIntervalSince(t0) * 1000
             DispatchQueue.main.async {
                 guard let self else { return }

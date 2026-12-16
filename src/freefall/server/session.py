@@ -284,6 +284,9 @@ class Session:
         self.live_queue = LiveTaskQueue()
         hub_root = (Path(cfg.data_dir) / "hub") if getattr(cfg, "data_dir", "") and cfg.data_dir != ":memory:" else None
         self.file_hub = FileStagingHub(hub_root)
+        self.silent_execution: bool = True
+        self._turn_idle = asyncio.Event()
+        self._turn_idle.set()
         self._active_queue_id: int | None = None
         self._queue_pump_task: asyncio.Task | None = None
         self._last_aura: tuple[str, float, str] | None = None
@@ -501,7 +504,10 @@ class Session:
                 if self.guard_tripped():
                     return
                 if self.turn_busy():
-                    await asyncio.sleep(0.15)
+                    try:
+                        await asyncio.wait_for(self._turn_idle.wait(), timeout=0.15)
+                    except asyncio.TimeoutError:
+                        pass
                     continue
                 nxt = self.live_queue.start_next()
                 if nxt is None:
@@ -527,7 +533,10 @@ class Session:
                         self._active_queue_id = None
                         self._active_task_epoch = None
                         await self.publish_queue()
-                        await asyncio.sleep(0.15)
+                        try:
+                            await asyncio.wait_for(self._turn_idle.wait(), timeout=0.15)
+                        except asyncio.TimeoutError:
+                            pass
                         continue
                     self._last_done_outcome = ""
                     self._last_say_outcome = ""
@@ -553,20 +562,31 @@ class Session:
                             if self.ledger.should_speak_commentary(nxt.id, nxt.epoch):
                                 push = getattr(self.live.backend, "push_commentary", None)
                                 if push is not None:
-                                    outcome_note = str(
-                                        getattr(self, "_last_done_outcome", "")
-                                        or getattr(self, "_last_say_outcome", "")
-                                        or ""
-                                    ).strip()[:140]
+                                    done_note = str(getattr(self, "_last_done_outcome", "") or "").strip()[:140]
+                                    say_note = str(getattr(self, "_last_say_outcome", "") or "").strip()[:140]
+                                    outcome_note = done_note or say_note
+                                    eff_mode = nxt.mode or self.mode
                                     if failed:
                                         msg = f"任务「{nxt.title[:40]}」没有完全成功。"
-                                    elif (nxt.mode or self.mode) == "dry-run":
+                                        be_silent = False
+                                    elif eff_mode == "dry-run":
                                         msg = f"当前是演练模式，没有实际执行「{nxt.title[:40]}」。"
+                                        be_silent = False
                                     elif outcome_note:
                                         msg = f"任务「{nxt.title[:40]}」已完成，结果：{outcome_note}。"
+                                        be_silent = self.silent_execution and not bool(say_note)
                                     else:
                                         msg = f"任务「{nxt.title[:40]}」已完成。"
-                                    await push(msg, task_id=nxt.id, status="failed" if failed else "completed")
+                                        be_silent = self.silent_execution
+                                    try:
+                                        await push(
+                                            msg,
+                                            task_id=nxt.id,
+                                            status="failed" if failed else "completed",
+                                            silent=be_silent,
+                                        )
+                                    except TypeError:
+                                        await push(msg, task_id=nxt.id, status="failed" if failed else "completed")
                             else:
                                 rel = getattr(self.live.backend, "release_task_call", None)
                                 if rel is not None:
@@ -1346,6 +1366,7 @@ class Session:
         self.current = t.id
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
+        self._turn_idle.clear()
         self.job = asyncio.create_task(self.plan(b, t, routine))
         return self.describe(t)
 
@@ -1414,6 +1435,7 @@ class Session:
             await self.task_crashed(t, exc)
         self.tasks.done(t.id)
         self.current = None
+        self._turn_idle.set()
         await self.publish_tasks(t.id, candidate)
         await self.label("Listening")
 
@@ -1719,6 +1741,7 @@ class Session:
             # Never leave the session busy for good, even when the caller is
             # cancelled while waiting.
             self.stopping = False
+            self._turn_idle.set()
         if notify:
             await self.label("Paused")
             await self.publish_tasks()

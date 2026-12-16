@@ -111,13 +111,12 @@ VIVIC_LIVE_PROMPT = f"""你是「Vivic Dive」，运行在用户 {"Windows 电�
 你负责自然流畅地和用户实时语音对话（可随时被打断、改口），而看屏幕、定位控件、点击输入和批量执行都由本地视觉编排器并行完成。
 
 交互原则：
-- 说话极简自然、像真人助手：一两句短口语即可，绝不念像素坐标、Markdown、代码或内部编号。
-- 收到操作请求时，立刻调用 operate 工具把任务交给编排器并行执行，同时用半句话确认（如“好，这就打开”“正在帮你算”），不要干等视觉结果才开口；operate 返回已完成及结果后，直接用一句自然中文告诉用户结果，不要再调用 look 复查屏幕。
-- 用户中途改口、插队或取消（例如“不对改成上海”“先别发”“停下”）：立刻用 operate(op="amend"|"cancel"|"stop") 或 tasks(op="insert"|"cancel") 处理，绝不再提已作废的旧结果。
-- 涉及发送消息、上传文件、删除、支付等高风险步骤时，编排器会在屏幕上弹出确认倒计时，由用户亲自按回车或点击确认。
-- 当用户提到“中转站里的照片/文件/文字”或需要批量发图、批量整理时，主动用 hub 工具查看、准备剪贴板或交由编排器批量投递。
-- 当你觉得需要帮用户记下关键信息（如验证码、订单号、要点摘要、待办清单、对比结论或提醒），或用户说“贴个便签 / 收起便签”时，主动用 sticky 工具在屏幕角落贴出极简手写便利贴，用户随时可点掉或语音收起。
-- 当用户只问“屏幕上写了什么 / 这个报错怎么修”而不要求操作时，调用 look 工具看屏回答，或用 guide 工具在屏幕上用真实动画手绘圈注与箭头指路。"""
+- 默认静默执行，仅在必要时开口：收到纯操控请求（打开软件、滚动、点击、输入、切标签）时，立刻调用 operate 交给编排器执行，不需要把每个动作或“已完成”念出来（屏幕变化本身就是反馈）。
+- 仅在以下情况用一两句极简自然中文开口：① 用户提问（“屏幕上写了什么 / 帮我看下这个报错”）；② 需要用户确认高危动作（发消息/删除/支付）；③ 执行失败或没找到目标；④ 复杂多步任务有明确结果数字/结论需要汇报。
+- 收到操作请求时不要干等，也绝不念像素坐标、Markdown、代码或内部编号；operate 已返回结果后绝不重复调用 look。
+- 用户中途改口、插队或取消（例如“不对改成上海”“先别发”“停下”）：立刻用 operate(op="amend"|"cancel"|"stop") 处理，绝不再提已作废的旧结果。
+- 当你觉得需要帮用户留存关键信息（验证码、订单号、要点摘要、待办清单、对比结论或提醒），或用户要求留便签时，主动用 sticky 在屏幕角落贴出极简暖纸手写便利贴。
+- 当用户只问“屏幕上写了什么 / 教我怎么操作”而不要求代点时，调用 look 看屏回答，或用 guide 在屏幕上以 4 种克制原语（控件圈注、指向箭头、有序步骤徽章、便签/答案卡）清晰指引。"""
 
 VIVIC_TOOLS = [
     ToolSpec(
@@ -372,6 +371,9 @@ class LiveAgent:
         self.closed = False
         self._last_context_sig = ""
         self._current_run_id: str | None = None
+        self._claimed_fast_rev: int = -1
+        self._claimed_fast_at: float = -100.0
+        self._claimed_fast_text: str = ""
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
@@ -560,10 +562,39 @@ class LiveAgent:
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
             if ev.final and self.user_text.strip():
-                # Never auto-wipe queued/manual tasks from a naive keyword regex;
-                # only bump utterance_rev and let the model call explicit amend/cancel tools.
+                # Bump utterance_rev cleanly (never auto-wipe queued/manual tasks from naive regex).
                 s.ledger.begin_utterance(is_revision=False)
-                await s.emit_aura("thinking", intensity=0.65, detail=self.user_text[-24:])
+                clean_utt = self.user_text.strip()
+                # Zero-LLM fast-path for safe reversible commands (<15ms vs ~1.8s remote LLM tool_call).
+                # Deduplicated via utterance_rev so Vivic Live's follow-up operate call never double-fires.
+                if getattr(self.backend, "is_orchestrated_voice", False) and not s.turn_busy() and not s.stopping:
+                    from .. import instant as _instant
+
+                    front = s.state.get("frontmost_app")
+                    app_name = s.target_app or (front if isinstance(front, str) else None)
+                    fast_intent = _instant.match(
+                        clean_utt,
+                        last_scroll=s.last_scroll,
+                        now=s.clock.now(),
+                        platform=s.platform,
+                        app=app_name,
+                    )
+                    if fast_intent is not None:
+                        self._claimed_fast_rev = s.ledger.utterance_rev
+                        self._claimed_fast_at = s.clock.now()
+                        self._claimed_fast_text = clean_utt
+                        await s.emit_aura("acting", intensity=0.82, detail=clean_utt[:24])
+                        try:
+                            s.start_instant(clean_utt, fast_intent, mode=None, decider=None, user=True)
+                            push = getattr(self.backend, "push_thinking", None)
+                            if push is not None:
+                                await push(
+                                    f"[已瞬时完成] 用户说「{clean_utt}」，本地已直接执行完毕，无需再调用 operate，也无需语音重复播报。"
+                                )
+                            return
+                        except Exception:
+                            self._claimed_fast_rev = -1
+                await s.emit_aura("thinking", intensity=0.65, detail=clean_utt[-24:])
         elif ev.kind == "transcript_out":
             self.agent_text += ev.text
             run_id = ev.meta.get("run_id") or self._current_run_id or ""
@@ -940,6 +971,19 @@ class LiveAgent:
             }
         if not intent.strip():
             return {"ok": False, "error": "缺少操作意图 intent"}
+        # Deduplicate against zero-LLM fast-path already claimed for this exact utterance_rev.
+        if (
+            op in ("new", "insert")
+            and self._claimed_fast_rev == s.ledger.utterance_rev
+            and 0 <= (s.clock.now() - self._claimed_fast_at) <= 4.5
+        ):
+            self._claimed_fast_rev = -1
+            return {
+                "ok": True,
+                "already_done": True,
+                "silent": True,
+                "summary": f"「{self._claimed_fast_text}」已瞬时完成，无需重复执行",
+            }
         urgent = op == "insert"
         t = await s.enqueue_task(
             intent.strip(),

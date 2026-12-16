@@ -437,7 +437,7 @@ final class AppState: ObservableObject {
         drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
         cursorSpeed = Theme.Buddy.Speed(rawValue: d.string(forKey: "cursorSpeed") ?? "") ?? .normal
         auraIntensity = AuraIntensity(rawValue: d.string(forKey: "auraIntensity") ?? "") ?? .standard
-        hubEnabled = d.object(forKey: "hubEnabled") as? Bool ?? true
+        hubEnabled = d.object(forKey: "hubEnabled") as? Bool ?? false
         onboarded = d.bool(forKey: "onboarded")
         captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
         privateApp = d.string(forKey: "privateApp") ?? ""
@@ -800,6 +800,8 @@ final class AppState: ObservableObject {
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
         cfg.capture.includeOwnWindows = letModelSeeFreefall
+        cfg.capture.maxEdge = 1024
+        cfg.capture.jpegQuality = 0.62
         overlay.setVisibleToCapture(letModelSeeFreefall)
         cfg.drawingsVisible = drawingsVisible
         overlay.drawing.setVisibleToModel(drawingsVisible)

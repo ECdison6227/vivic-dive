@@ -67,6 +67,12 @@ import Testing
         // Element lines never run through the pixel path.
         let out = Executor(mode: .dryRun).execute(.pressElement(n: 1), mapping: nil)
         #expect(!out.ok && out.error?.hasPrefix("bad_command") == true)
+        // Full-screen Drive opt-in (allowFrontmostElements): rejects elements from a different process.
+        let frontExec = Executor(mode: .drive)
+        frontExec.allowFrontmostElements = true
+        frontExec.frontmostPID = { 999 }
+        let mismatch = frontExec.executeElement(.pressElement(n: 1), node: node, expected: snap, mapping: nil)
+        #expect(!mismatch.ok && mismatch.error == "off_target_element" && frontExec.postedCount == 0)
     }
 
     @Test func driveTypeIntoElementNeverSendsKeysToAnotherApp() {

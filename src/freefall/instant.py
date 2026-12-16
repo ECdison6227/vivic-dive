@@ -114,6 +114,23 @@ _ZH_APP_ALIASES = {
     "邮件": "Mail",
     "钉钉": "DingTalk",
     "记事本": "Notepad",
+    "计算器": "Calculator",
+    "音乐": "Music",
+    "网易云": "NeteaseMusic",
+    "网易云音乐": "NeteaseMusic",
+    "哔哩哔哩": "Bilibili",
+    "抖音": "Douyin",
+    "小红书": "Rednote",
+    "活动监视器": "Activity Monitor",
+    "预览": "Preview",
+    "提醒事项": "Reminders",
+    "信息": "Messages",
+    "通讯录": "Contacts",
+    "地图": "Maps",
+    "词典": "Dictionary",
+    "天气": "Weather",
+    "时钟": "Clock",
+    "应用商店": "App Store",
 }
 _ZH_TASKY = re.compile(r"(?:然后|再|并且|顺便|并|接着|把|在.*里|给.*发|搜索|查一下|帮我看|，|；|。)")
 
@@ -156,6 +173,30 @@ def _match_chinese(s: str, *, last_scroll, now, platform, app) -> Intent | None:
     if clean in ("缩小", "缩小一点", "页面缩小"):
         mod = "cmd" if resolve_platform(platform) == "macos" else "control"
         return Intent("press", keys=(mod, "-"))
+    if clean in ("复制", "复制一下", "拷贝"):
+        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
+        return Intent("press", keys=(mod, "c"))
+    if clean in ("粘贴", "粘贴一下"):
+        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
+        return Intent("press", keys=(mod, "v"))
+    if clean in ("全选", "全部选中"):
+        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
+        return Intent("press", keys=(mod, "a"))
+    if clean in ("保存", "保存一下"):
+        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
+        return Intent("press", keys=(mod, "s"))
+    if clean in ("关闭标签", "关闭标签页", "关掉这个标签", "关掉当前标签"):
+        if not is_browser(app):
+            return None
+        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
+        return Intent("press", keys=(mod, "w"))
+    if clean in ("最小化", "最小化窗口"):
+        if resolve_platform(platform) != "macos":
+            return None
+        return Intent("press", keys=("cmd", "m"))
+    if clean in ("切换软件", "切回刚才的软件", "切回上一个软件"):
+        mod = "cmd" if resolve_platform(platform) == "macos" else "alt"
+        return Intent("press", keys=(mod, "tab"))
     if clean in ("点这里", "点一下", "点击这里", "点击"):
         return Intent("click")
     if clean in ("双击", "双击这里"):

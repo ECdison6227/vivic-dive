@@ -333,8 +333,9 @@ class VivicLiveBackend:
         delegation_id: str | None = None,
         task_id: int | None = None,
         status: str = "completed",
+        silent: bool = False,
     ) -> None:
-        """Progress or completion update that Vivic Live may concisely voice."""
+        """Progress or completion update that Vivic Live may concisely voice (or settle silently)."""
         clean = content.strip()[:1800]
         if not clean:
             return
@@ -347,12 +348,18 @@ class VivicLiveBackend:
             elif task_id is None and len(self._pending_tool_calls) == 1:
                 pending_tid, pending_cid = next(iter(self._pending_tool_calls.items()))
         if pending_cid:
+            next_hint = (
+                "操作已静默完成，屏幕已更新，无需语音播报。"
+                if (silent and status == "completed")
+                else "操作已结束并核实，请直接用一句简短自然的话告诉用户结果，无需再次调用 look 或 operate。"
+            )
             out = json.dumps(
                 {
                     "ok": status == "completed",
                     "cancelled": status == "cancelled",
+                    "silent": bool(silent and status == "completed"),
                     "summary": clean[:1600],
-                    "next": "操作已结束并核实，请直接用一句简短自然的话告诉用户结果，无需再次调用 look 或 operate。",
+                    "next": next_hint,
                 },
                 ensure_ascii=False,
             )
@@ -367,10 +374,14 @@ class VivicLiveBackend:
                     },
                 }
             )
-            if status != "cancelled":
+            if status != "cancelled" and not (silent and status == "completed"):
                 await self._send_json({"action": "response.create", "response": {"call_ids": [pending_cid]}})
             if pending_tid is not None:
                 self._pending_tool_calls.pop(pending_tid, None)
+            return
+        if silent and status == "completed" and delegation_id is None and task_id not in self._pending_delegations:
+            # Pure silent completion without a held remote call: record silently as thinking context, never trigger TTS.
+            await self.push_thinking(f"[已静默完成] {clean}")
             return
         payload: dict[str, Any] = {
             "action": "session.commentary.append",
@@ -470,7 +481,8 @@ class VivicLiveBackend:
                 },
             }
         )
-        await self._send_json({"action": "response.create", "response": {"call_ids": [call_id]}})
+        if not result.get("silent"):
+            await self._send_json({"action": "response.create", "response": {"call_ids": [call_id]}})
 
     # ------------------------------------------------------- playback receipts
     async def ack_chunk(self, run_id: str, chunk_id: str) -> None:

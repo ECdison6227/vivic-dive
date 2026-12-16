@@ -91,18 +91,16 @@ DRAW_IN_APP = f"""- You can draw. To draw in an app (a canvas, paint program, wh
 - Never draw a signature or initials, in a signature box or anywhere else: that signs for the user. Do it only after the user explicitly confirms they want you to sign for them; until then, ask with say "..." and stop."""
 
 
-# Drawing on the user's screen while acting (clients with the `draw`
-# capability; removed from the prompt for clients without it).
+# Drawing on the user's screen (4 clean orthogonal primitives: target circle/box,
+# directional arrow, ordered step badge, and answer/sticky note).
 DRAW_SECTION = """
-Marking up the user's screen (an overlay: shown, never clicked; nothing in the app changes; to draw in the app itself, use the mouse as said below):
-box X Y W H "label"  or  box #N "label"   (outline a target; circle X Y R and ellipse X Y W H work too)
-arrow X1 Y1 X2 Y2 "label"                 (a curved arrow to the second point)
-step K X Y "label"                        (numbered badge K)
-label X Y "text"                          (a short tag)
-erase @id | clear                         (remove a named drawing, or all)
-answer "text"                             (a written answer card: full detail, \\n for new lines, ## headings, 1. steps, - lists)
-- Just before a step the user should see coming (sending, deleting, a hard-to-find control), box or arrow its target with a 1-3 word label, then act.
-- When the user asks a question instead of giving a task, write the answer in full with answer "...", then done.
+Marking up the user's screen (an overlay: shown, never clicked; nothing in the app changes; to draw in the app itself, use the mouse as said below — use these 4 clean primitives):
+box #N "label"  or  circle X Y R "label"  (anchor onto a target button/control)
+arrow X1 Y1 X2 Y2 "label"                 (curved directional pointer)
+step K X Y "label"                        (numbered tutorial step K)
+answer "text"                             (written answer / sticky card; \\n for lines)
+clear                                     (erase all drawings)
+- Prefer silent action for routine clicks; annotate only to guide, confirm a risky step, or answer a question with answer "...", then done.
 """
 
 _PROMPTS = {

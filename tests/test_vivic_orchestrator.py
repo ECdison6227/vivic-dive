@@ -581,3 +581,83 @@ def test_http_proxy_connect_error_falls_back_to_direct(monkeypatch):
         assert calls == [False, True]
 
     asyncio.run(run())
+
+
+def test_voice_fast_path_deduplicates_followup_operate_and_silent_push(tmp_path: Path):
+    """Final transcript matching instant.match fires immediately (<15ms) and deduplicates
+    Vivic Live's subsequent operate tool_call for the same utterance_rev; silent push_commentary
+    closes function_call_output without emitting response.create."""
+    from freefall.live.agent import LiveAgent
+    from freefall.live.base import LiveEvent
+
+    sent_ws: list[dict] = []
+
+    class FakeLiveBackend(VivicLiveBackend):
+        async def _send_json(self, payload):
+            sent_ws.append(payload)
+
+    class CollectorWS:
+        def __init__(self):
+            self.events: list[dict] = []
+
+        async def send(self, payload):
+            if isinstance(payload, str):
+                self.events.append(json.loads(payload))
+
+    async def run():
+        # 1. Verify silent push_commentary closes function_call_output WITHOUT response.create
+        b = FakeLiveBackend(api_key="test-key")
+        b._pending_tool_calls[11] = "call_11"
+        await b.push_commentary("任务「打开微信」已完成。", task_id=11, status="completed", silent=True)
+        assert any(m.get("action") == "conversation.item.create" and m["item"]["call_id"] == "call_11" for m in sent_ws)
+        assert not any(m.get("action") == "response.create" for m in sent_ws)
+        assert 11 not in b._pending_tool_calls
+
+        # 2. Verify LiveAgent voice fast-path + utterance_rev deduplication
+        cfg = Config(provider="fake:demo", decider="local", data_dir=str(tmp_path))
+        ws = CollectorWS()
+        s = Session(cfg, ws)
+        await s.create(
+            {
+                "mode": "dry-run",
+                "modes": ["dry-run"],
+                "capabilities": ["aura"],
+                "displays": [{"id": 1, "width_pt": 1280, "height_pt": 800, "scale": 2, "origin": [0, 0]}],
+            }
+        )
+        instant_calls: list[str] = []
+
+        def fake_start_instant(text, intent, mode=None, decider=None, user=False):
+            instant_calls.append(text)
+            return {"task_id": 1, "state": "active", "title": text}
+
+        s.start_instant = fake_start_instant  # type: ignore[method-assign]
+        agent = LiveAgent(s, b, None, None)
+        await agent._on_event(LiveEvent(kind="transcript_in", text="打开微信", final=True))
+        assert instant_calls == ["打开微信"]
+
+        # Vivic Live remote LLM emits duplicate operate for the same utterance -> deduplicated silently
+        dup = await agent.tool_operate(op="new", intent="打开微信")
+        assert dup["ok"] is True
+        assert dup.get("already_done") is True
+        assert dup.get("silent") is True
+        assert s.live_queue.snapshot()["items"] == []
+        await s.close()
+
+    asyncio.run(run())
+
+
+def test_chinese_safe_instant_commands_expand_without_irreversible_actions():
+    """Everyday reversible Chinese commands match locally; irreversible commands NEVER match."""
+    assert instant.match("复制", platform="macos").keys == ("cmd", "c")
+    assert instant.match("粘贴", platform="macos").keys == ("cmd", "v")
+    assert instant.match("全选", platform="macos").keys == ("cmd", "a")
+    assert instant.match("保存", platform="macos").keys == ("cmd", "s")
+    assert instant.match("打开计算器", platform="macos").text == "Calculator"
+    assert instant.match("关闭标签页", platform="macos", app="Google Chrome").keys == ("cmd", "w")
+    assert instant.match("关闭标签页", platform="macos", app="Notes") is None
+    # Irreversible / risky actions must NEVER bypass safety/LLM
+    assert instant.match("发送", platform="macos") is None
+    assert instant.match("点发送", platform="macos") is None
+    assert instant.match("删除文件", platform="macos") is None
+    assert instant.match("确认付款", platform="macos") is None
