@@ -629,7 +629,9 @@ def test_session_created_reports_whether_voice_stays_local():
 
     from freefall.server.session import Session
 
-    spec = json.loads((Path(__file__).resolve().parents[1] / "protocol" / "freefall-protocol.v1.json").read_text())
+    spec = json.loads(
+        (Path(__file__).resolve().parents[1] / "protocol" / "freefall-protocol.v1.json").read_text(encoding="utf-8")
+    )
     validator = Draft202012Validator(spec)
 
     class WS:

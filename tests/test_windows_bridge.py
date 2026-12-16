@@ -226,7 +226,9 @@ def test_windows_drive_mode_requires_explicit_consent(tmp_path, monkeypatch):
 
     import jsonschema
 
-    schema = json.loads((Path(__file__).resolve().parent.parent / "protocol" / "freefall-protocol.v1.json").read_text())
+    schema = json.loads(
+        (Path(__file__).resolve().parent.parent / "protocol" / "freefall-protocol.v1.json").read_text(encoding="utf-8")
+    )
     jsonschema.validate(
         {"type": "session.create", "id": "evt_win1", "session": None, "ts": 1.0, "data": default_env["data"]},
         schema,

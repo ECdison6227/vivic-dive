@@ -21,6 +21,7 @@ concurrency:
 env:
   RUST_TOOLCHAIN: "1.98.1"
   PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUTF8: "1"
   CARGO_TERM_COLOR: never
 
 jobs:
@@ -170,6 +171,7 @@ jobs:
 
   swift:
     name: swift
+    needs: [python, rust]
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -187,6 +189,7 @@ jobs:
   # it writes the app's settings, so `make ci` never runs it on a dev machine.
   install:
     name: install
+    needs: [swift]
     runs-on: macos-latest
     timeout-minutes: 40
     steps:

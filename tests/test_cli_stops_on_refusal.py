@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+from freefall.brain.loop import RETURN_KEYCODES
 from freefall.commands import parse_line
 from freefall.decide.fake import FakeDecider
 
@@ -122,7 +123,7 @@ def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s):
 
 
 @pytest.mark.parametrize("delay_s", [0.01, 0.02, 0.03])
-@pytest.mark.parametrize("keycode", [36, 76])
+@pytest.mark.parametrize("keycode", sorted(RETURN_KEYCODES))
 def test_a_late_return_after_the_prompt_does_not_cut_the_approved_line(keycode, delay_s):
     # code-keeper's probe: with the raw monitor count this typed 20 or 40
     # of 45 characters and stopped with "typing interrupted by user input".
