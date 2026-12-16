@@ -254,7 +254,7 @@ def test_the_return_that_lands_just_after_the_prompt_closes_is_absorbed(keycode)
     dispatch(brain, "click 10 10")
     brain.interrupt("user key_down", keycode)
     assert not brain.interrupted.is_set() and brain.takeovers == 0
-    brain._answered_t -= ANSWER_GRACE_S
+    brain._answered_t -= ANSWER_GRACE_S + 0.01  # avoid IEEE-754 boundary tie on coarse Windows clock
     brain.interrupt("user key_down", keycode)
     assert brain.interrupted.is_set() and brain.takeovers == 1
     fresh, *_ = build()
