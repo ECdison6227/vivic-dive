@@ -125,9 +125,8 @@ struct OverlayRootView: View {
                         .allowsHitTesting(false)
                 }
             }
-            // Dedicated Vivic pearlescent gradient AI cursor: appears cleanly ONLY when acting/flying/confirming
-            let showAICursor = model.state == .working || model.state == .thinking || model.flight != nil || model.confirm != nil || !model.voiceOnlyMinimal
-            if model.visible && onThisScreen && showAICursor {
+            // Dedicated Vivic pearlescent gradient AI cursor: stays resident on desktop whenever Show the buddy is enabled.
+            if model.visible && onThisScreen {
                 let pressScale: CGFloat = {
                     guard let r = model.ripple else { return 1.0 }
                     let dt = pose.time - r.time

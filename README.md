@@ -13,9 +13,9 @@
 
 ### 核心特性
 
-- **Vivic Live 全双工语音引擎**：原生对接 [Vivic Live](https://github.com/ECdison6227/vivic-live) / MOSS-Live `/v1/realtime` 协议 + macOS VPIO 硬件回声消除，支持随时插话打断与播放进度回执；视觉大脑内置阿里云百炼（`dashscope:qwen3-vl-plus`），并兼容 OpenAI、Anthropic、Gemini、OpenRouter、DeepSeek、本地 Ollama 与离线 Demo。
-- **极简桌面视觉与轻柔交互**：顶部专属 Vivic 珠光云朵（空闲隐藏，聆听 / 思考 / 操作 / 说话自然状态切换）、雕塑感 Vivic 渐变 AI 鼠标（仅执行或引导时浮现，热点精准，深浅色桌面均清晰）与 60fps 屏幕四周多状态流光效（自动排除在录屏外、完全鼠标穿透）。
-- **全双工编排与按需小组件**：因果轮次隔离（`CausalLedger`）与可从菜单栏按需展开的任务队列（支持批量排队、插队与单任务取消）；屏幕右边缘磁吸文件中转站（空时自动隐藏，拖入图片或文档后 AI 自动识别并一键批量复制/上传，默认剥离图片 EXIF）；支持语音呼出/收起手写 Vivic 便利贴与 Guide/Draw 逐帧动画手绘笔迹。
+- **Vivic Live 全双工语音引擎**：原生对接 [Vivic Live](https://github.com/ECdison6227/vivic-live) / MOSS-Live `/v1/realtime` 协议 + macOS VPIO 硬件回声消除，支持随时插话打断与播放进度回执；视觉大脑内置阿里云百炼（`dashscope:qwen3-vl-plus`）与任意自定义 `OpenAI-Compatible` 网关（支持在设置中直接填写 `Base URL`），并兼容 OpenAI、Anthropic、Gemini、OpenRouter、DeepSeek、本地 Ollama 与离线 Demo。
+- **极简桌面视觉与轻柔交互**：顶部专属 Vivic 珠光云朵（空闲隐藏，聆听 / 思考 / 操作 / 说话自然状态切换）、常驻桌面的雕塑感 Vivic 渐变 AI 鼠标（热点精准，深浅色桌面均清晰，带彗尾与落点微回弹）与 60fps 屏幕四周多状态流光效（自动排除在录屏外、完全鼠标穿透）。
+- **全双工编排与按需小组件**：因果轮次隔离（`CausalLedger`）与可从菜单栏按需展开的任务队列（支持批量排队、插队与单任务取消）；屏幕右边缘磁吸文件中转站（空时自动隐藏，拖入图片或文档后 AI 自动识别并一键批量复制/上传，默认剥离图片 EXIF）；AI 会在需要留存要点/号码/提醒时主动贴出极简手写 Vivic 便利贴，并支持 Guide/Draw 逐帧动画手绘笔迹。
 - **macOS 优先 + Windows 跨平台**：macOS 一键构建 `app/build/VivicDive.app`；Windows 10/11 可直接运行 `.\scripts\run_windows.ps1`（默认安全 `dry-run` 模式，传入 `-Mode drive -DriveConsent` 后授权真实键鼠操作；含 Win32 穿透光效、`CF_HDROP` 多文件剪贴板与队列/中转站悬浮窗）。
 
 ### 快速上手（Vivic Dive）

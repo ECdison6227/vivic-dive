@@ -58,6 +58,7 @@ public enum KeyCheck {
         case "OpenRouter": return Route(vendor: "openrouter", base: "https://openrouter.ai/api/v1", path: "/key", headers: bearer)
         case "DeepSeek": return Route(vendor: "deepseek", base: "https://api.deepseek.com", path: "/models", headers: bearer)
         case "DashScope": return Route(vendor: "dashscope", base: "https://dashscope.aliyuncs.com/compatible-mode/v1", path: "/models", headers: bearer)
+        case "OpenAI-Compatible": return Route(vendor: "openai-compatible", base: "https://api.openai.com/v1", path: "/models", headers: bearer)
         default: return nil
         }
     }

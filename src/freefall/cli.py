@@ -276,6 +276,7 @@ KEY_ENV_FOR = {
     "openrouter": "OPENROUTER_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
     "dashscope": "DASHSCOPE_API_KEY",
+    "openai-compatible": "OPENAI_COMPATIBLE_API_KEY",
     "vivic": "VIVIC_VOICE_KEY",
     "vercel": "AI_GATEWAY_API_KEY",
 }
@@ -291,6 +292,7 @@ APP_PROVIDERS = {
     "gemini": "gemini",
     "deepseek": "deepseek",
     "dashscope": "dashscope",
+    "openai-compatible": "openai-compatible",
     "vercel": "vercel",
     "vercel ai gateway": "vercel",
     "local": "ollama",

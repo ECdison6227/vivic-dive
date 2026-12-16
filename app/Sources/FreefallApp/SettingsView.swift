@@ -192,10 +192,22 @@ struct SettingsView: View {
                         state.brainSettingsChanged()
                     })) {
                         ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
+                    }.labelsHidden().frame(width: 135)
+                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 145)
                         .onSubmit { state.brainSettingsChanged() }
                 }
+            }
+            if state.provider == "OpenAI-Compatible" {
+                LabeledContent("Base URL") {
+                    HStack {
+                        TextField("https://your-gateway.example/v1", text: $state.openaiCompatibleBaseURL)
+                            .font(T.mono).textFieldStyle(.roundedBorder).frame(width: 220)
+                            .onSubmit { state.brainSettingsChanged() }
+                        Button("Apply") { state.brainSettingsChanged() }
+                    }
+                }
+                Text("填入兼容 OpenAI 接口的网关地址（如 https://api.example.com/v1），并在下方 API keys 填写 OPENAI_COMPATIBLE_API_KEY。")
+                    .font(T.callout).foregroundStyle(P.ink2)
             }
             ChatGPTPlanRow(state: state)
         }

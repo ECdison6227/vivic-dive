@@ -155,6 +155,7 @@ final class AppState: ObservableObject {
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
     @Published var provider: String { didSet { defaults.set(provider, forKey: "provider") } }
     @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
+    @Published var openaiCompatibleBaseURL: String { didSet { defaults.set(openaiCompatibleBaseURL, forKey: "openaiCompatibleBaseURL") } }
     @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Freefall never asks. Sent to the brain in session.create.
@@ -421,6 +422,7 @@ final class AppState: ObservableObject {
         brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
         provider = d.string(forKey: "provider") ?? "OpenAI"
         model = d.string(forKey: "model") ?? "gpt-6-luna"
+        openaiCompatibleBaseURL = d.string(forKey: "openaiCompatibleBaseURL") ?? ""
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
@@ -673,8 +675,10 @@ final class AppState: ObservableObject {
     lazy var ensureBrain: (String, @escaping (BrainProcess.Outcome) -> Void) -> Void = { [unowned self] url, done in
         let accounts = self.keyAccountsForBrain
         let read = self.brainKeys
+        let customURL = self.openaiCompatibleBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let extraEnv: [String: String] = customURL.isEmpty ? [:] : ["FREEFALL_OPENAI_COMPATIBLE_BASE_URL": customURL]
         self.brain.ensure(brainURL: url, providerSpec: self.providerSpec, arguments: self.brainArguments,
-                          keys: { read(accounts) }, done: done)
+                          extraEnv: extraEnv, keys: { read(accounts) }, done: done)
     }
 
     /// No session can open (the brain did not start, for example after a
