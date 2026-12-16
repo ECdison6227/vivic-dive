@@ -39,6 +39,12 @@ pub mod ev {
     /// TODO(draw): drawing feedback (docs/draw.md); sent only by clients with
     /// the `draw` capability, which this client does not have yet.
     pub const DRAW_EVENT: &str = "draw.event";
+    pub const QUEUE_ADD: &str = "queue.add";
+    pub const QUEUE_CANCEL: &str = "queue.cancel";
+    pub const QUEUE_PROMOTE: &str = "queue.promote";
+    pub const QUEUE_REORDER: &str = "queue.reorder";
+    pub const HUB_SYNC: &str = "hub.sync";
+    pub const PLAYBACK_RECEIPT: &str = "playback.receipt";
     // brain -> client
     pub const SESSION_CREATED: &str = "session.created";
     pub const LABEL_UPDATED: &str = "computer.label.updated";
@@ -55,9 +61,14 @@ pub mod ev {
     pub const LIVE_TRANSCRIPT: &str = "live.transcript";
     pub const LIVE_ACTIVITY: &str = "live.activity";
     pub const AX_QUERY: &str = "ax.query";
+    pub const QUEUE_UPDATED: &str = "queue.updated";
+    pub const HUB_UPDATED: &str = "hub.updated";
+    pub const HUB_ACTION: &str = "hub.action";
+    pub const AURA_STATE: &str = "aura.state";
+    pub const LIVE_CARD: &str = "live.card";
 }
 
-pub const CLIENT_TO_BRAIN: [&str; 19] = [
+pub const CLIENT_TO_BRAIN: [&str; 25] = [
     ev::SESSION_CREATE,
     ev::INPUT_TEXT_APPEND,
     ev::INPUT_AUDIO_END,
@@ -77,8 +88,14 @@ pub const CLIENT_TO_BRAIN: [&str; 19] = [
     ev::ROUTINES_SET,
     ev::ANSWER_INSERT,
     ev::DRAW_EVENT,
+    ev::QUEUE_ADD,
+    ev::QUEUE_CANCEL,
+    ev::QUEUE_PROMOTE,
+    ev::QUEUE_REORDER,
+    ev::HUB_SYNC,
+    ev::PLAYBACK_RECEIPT,
 ];
-pub const BRAIN_TO_CLIENT: [&str; 15] = [
+pub const BRAIN_TO_CLIENT: [&str; 20] = [
     ev::SESSION_CREATED,
     ev::LABEL_UPDATED,
     ev::COMMANDS,
@@ -94,6 +111,11 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
     ev::LIVE_TRANSCRIPT,
     ev::LIVE_ACTIVITY,
     ev::AX_QUERY,
+    ev::QUEUE_UPDATED,
+    ev::HUB_UPDATED,
+    ev::HUB_ACTION,
+    ev::AURA_STATE,
+    ev::LIVE_CARD,
 ];
 
 /// Capabilities this skeleton implements. `live` and `voice.out` come later.
@@ -368,6 +390,8 @@ pub struct Commands {
     pub cmds: Vec<WireCommand>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_seq: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

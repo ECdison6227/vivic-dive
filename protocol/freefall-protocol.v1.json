@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines"],
+  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "aura", "hub", "queue"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "bad_command", "draw_limit", "draw_secure_field", "draw_paused"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -74,9 +74,11 @@
           "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
           "task.activate", "task.dismiss", "task.finish", "confirm.reply", "client.state", "media.frame.meta",
           "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set",
+          "queue.add", "queue.cancel", "queue.promote", "queue.reorder", "hub.sync", "playback.receipt",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "ink.draw", "say", "task.updated", "clock.report", "error",
-          "live.state", "live.transcript", "live.activity", "ax.query"
+          "live.state", "live.transcript", "live.activity", "ax.query",
+          "queue.updated", "hub.updated", "hub.action", "aura.state", "live.card"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
         "session": {"type": ["string", "null"], "maxLength": 128},
@@ -101,6 +103,12 @@
         {"if": {"properties": {"type": {"const": "routines.set"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/RoutinesSet"}}}},
         {"if": {"properties": {"type": {"const": "answer.insert"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AnswerInsert"}}}},
         {"if": {"properties": {"type": {"const": "draw.event"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/DrawEvent"}}}},
+        {"if": {"properties": {"type": {"const": "queue.add"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/QueueAdd"}}}},
+        {"if": {"properties": {"type": {"const": "queue.cancel"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/QueueCancel"}}}},
+        {"if": {"properties": {"type": {"const": "queue.promote"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/QueuePromote"}}}},
+        {"if": {"properties": {"type": {"const": "queue.reorder"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/QueueReorder"}}}},
+        {"if": {"properties": {"type": {"const": "hub.sync"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/HubSync"}}}},
+        {"if": {"properties": {"type": {"const": "playback.receipt"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/PlaybackReceipt"}}}},
         {"if": {"properties": {"type": {"const": "session.created"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/SessionCreated"}}}},
         {"if": {"properties": {"type": {"const": "computer.label.updated"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LabelUpdated"}}}},
         {"if": {"properties": {"type": {"const": "computer.commands"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/Commands"}}}},
@@ -114,7 +122,12 @@
         {"if": {"properties": {"type": {"const": "live.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveState"}}}},
         {"if": {"properties": {"type": {"const": "live.transcript"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveTranscript"}}}},
         {"if": {"properties": {"type": {"const": "live.activity"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveActivity"}}}},
-        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}}
+        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}},
+        {"if": {"properties": {"type": {"const": "queue.updated"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/QueueUpdated"}}}},
+        {"if": {"properties": {"type": {"const": "hub.updated"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/HubUpdated"}}}},
+        {"if": {"properties": {"type": {"const": "hub.action"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/HubAction"}}}},
+        {"if": {"properties": {"type": {"const": "aura.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AuraState"}}}},
+        {"if": {"properties": {"type": {"const": "live.card"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveCard"}}}}
       ]
     },
     "BrainEnvelope": {
@@ -392,7 +405,8 @@
       "properties": {
         "cmds": {"type": "array", "items": {"$ref": "#/$defs/WireCommand"}},
         "turn": {"type": "string"},
-        "frame_seq": {"type": "integer", "minimum": 0}
+        "frame_seq": {"type": "integer", "minimum": 0},
+        "epoch": {"type": "integer", "minimum": 0}
       },
       "examples": [{"cmds": [{"cmd_id": "0001", "line": "click 640 360", "seq": 17, "frame_seq": 17, "mode": "dry-run", "target": {"x": 640, "y": 360, "display": 1}}]}]
     },
@@ -517,7 +531,7 @@
     "LiveActivity": {
       "x-events": ["live.activity"], "x-direction": "brain-to-client", "x-swift": "LiveActivity",
       "type": "object", "required": ["who", "active"], "additionalProperties": false,
-      "properties": {"who": {"enum": ["user", "agent"]}, "active": {"type": "boolean"}, "interrupted": {"type": "boolean"}},
+      "properties": {"who": {"enum": ["user", "agent"]}, "active": {"type": "boolean"}, "interrupted": {"type": "boolean"}, "run_id": {"type": "string"}, "epoch": {"type": "integer", "minimum": 0}},
       "examples": [{"who": "agent", "active": false, "interrupted": true}]
     },
     "AXQuery": {
@@ -526,6 +540,121 @@
       "type": "object", "required": ["query_id"], "additionalProperties": false,
       "properties": {"query_id": {"type": "string"}, "app": {"type": ["string", "null"]}},
       "examples": [{"query_id": "ax_1"}]
+    },
+    "QueueAdd": {
+      "x-events": ["queue.add"], "x-direction": "client-to-brain", "x-swift": "QueueAdd",
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "title": {"type": "string"},
+        "batch": {"type": "array", "items": {"type": "string"}},
+        "priority": {"enum": ["normal", "urgent"]},
+        "insert_front": {"type": "boolean"},
+        "hub_item_ids": {"type": "array", "items": {"type": "string"}}
+      },
+      "examples": [{"title": "把中转站里的三张照片发给微信群", "priority": "urgent", "insert_front": true, "hub_item_ids": ["h1", "h2"]}]
+    },
+    "QueueCancel": {
+      "x-events": ["queue.cancel"], "x-direction": "client-to-brain", "x-swift": "QueueCancel",
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "task_id": {"type": "integer", "minimum": 1},
+        "all": {"type": "boolean"},
+        "include_active": {"type": "boolean"},
+        "reason": {"type": "string"}
+      },
+      "examples": [{"task_id": 2}, {"all": true, "include_active": true}]
+    },
+    "QueuePromote": {
+      "x-events": ["queue.promote"], "x-direction": "client-to-brain", "x-swift": "QueuePromote",
+      "type": "object", "required": ["task_id"], "additionalProperties": false,
+      "properties": {"task_id": {"type": "integer", "minimum": 1}},
+      "examples": [{"task_id": 3}]
+    },
+    "QueueReorder": {
+      "x-events": ["queue.reorder"], "x-direction": "client-to-brain", "x-swift": "QueueReorder",
+      "type": "object", "required": ["task_ids"], "additionalProperties": false,
+      "properties": {"task_ids": {"type": "array", "items": {"type": "integer", "minimum": 1}}},
+      "examples": [{"task_ids": [3, 2]}]
+    },
+    "HubSync": {
+      "x-events": ["hub.sync"], "x-direction": "client-to-brain", "x-swift": "HubSync",
+      "type": "object", "required": ["action"], "additionalProperties": false,
+      "properties": {
+        "action": {"enum": ["stage", "remove", "clear", "list"]},
+        "items": {"type": "array", "items": {"type": "object"}},
+        "item_ids": {"type": "array", "items": {"type": "string"}},
+        "group": {"type": ["string", "null"]}
+      },
+      "examples": [{"action": "list"}, {"action": "stage", "items": [{"text": "明天三点开会", "group": "备忘"}]}]
+    },
+    "PlaybackReceipt": {
+      "x-events": ["playback.receipt"], "x-direction": "client-to-brain", "x-swift": "PlaybackReceipt",
+      "type": "object", "required": ["kind", "run_id"], "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["chunk", "completed", "stopped"]},
+        "run_id": {"type": "string"},
+        "chunk_id": {"type": "string"},
+        "played_ms": {"type": "number", "minimum": 0}
+      },
+      "examples": [{"kind": "chunk", "run_id": "run_1", "chunk_id": "run_1_c1"}, {"kind": "stopped", "run_id": "run_1", "played_ms": 820}]
+    },
+    "QueueUpdated": {
+      "x-events": ["queue.updated"], "x-direction": "brain-to-client", "x-swift": "QueueUpdated",
+      "type": "object", "required": ["seq", "queued_count", "items"], "additionalProperties": false,
+      "properties": {
+        "seq": {"type": "integer", "minimum": 0},
+        "active_id": {"type": ["integer", "null"]},
+        "queued_count": {"type": "integer", "minimum": 0},
+        "items": {"type": "array", "items": {"type": "object"}},
+        "history": {"type": "array", "items": {"type": "object"}}
+      },
+      "examples": [{"seq": 1, "active_id": 1, "queued_count": 1, "items": [{"id": 1, "title": "打开微信", "status": "active"}], "history": []}]
+    },
+    "HubUpdated": {
+      "x-events": ["hub.updated"], "x-direction": "brain-to-client", "x-swift": "HubUpdated",
+      "type": "object", "required": ["seq", "count", "items"], "additionalProperties": false,
+      "properties": {
+        "seq": {"type": "integer", "minimum": 0},
+        "count": {"type": "integer", "minimum": 0},
+        "groups": {"type": "array", "items": {"type": "string"}},
+        "items": {"type": "array", "items": {"type": "object"}}
+      },
+      "examples": [{"seq": 1, "count": 1, "groups": ["默认"], "items": [{"id": "h1", "kind": "image", "title": "photo.jpg"}]}]
+    },
+    "HubAction": {
+      "x-events": ["hub.action"], "x-direction": "brain-to-client", "x-swift": "HubAction",
+      "type": "object", "required": ["action"], "additionalProperties": false,
+      "properties": {
+        "action": {"enum": ["copy_files", "copy_text", "reveal", "pick_dialog"]},
+        "paths": {"type": "array", "items": {"type": "string"}},
+        "text": {"type": "string"},
+        "strip_exif": {"type": "boolean"},
+        "item_ids": {"type": "array", "items": {"type": "string"}}
+      },
+      "examples": [{"action": "copy_files", "paths": ["/tmp/a.png"], "item_ids": ["h1"]}]
+    },
+    "AuraState": {
+      "x-events": ["aura.state"], "x-direction": "brain-to-client", "x-swift": "AuraStateEvent",
+      "type": "object", "required": ["phase"], "additionalProperties": false,
+      "properties": {
+        "phase": {"enum": ["idle", "listening", "thinking", "acting", "speaking", "waiting", "interrupted", "error"]},
+        "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+        "focus": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+        "epoch": {"type": "integer", "minimum": 0},
+        "detail": {"type": "string"}
+      },
+      "examples": [{"phase": "acting", "intensity": 0.85, "focus": [640, 360], "epoch": 2, "detail": "正在点击搜索框"}]
+    },
+    "LiveCard": {
+      "x-events": ["live.card"], "x-direction": "brain-to-client", "x-swift": "LiveCardEvent",
+      "type": "object", "required": ["title", "blocks"], "additionalProperties": false,
+      "properties": {
+        "card_id": {"type": "string"},
+        "title": {"type": "string"},
+        "icon": {"type": "string"},
+        "blocks": {"type": "array", "items": {"type": "object"}}
+      },
+      "examples": [{"card_id": "c1", "title": "今日日程", "blocks": [{"type": "text", "text": "下午三点项目评审"}]}]
     }
   }
 }

@@ -46,6 +46,19 @@ ROLE_WORDS: dict[str, set[str]] = {
     "checkbox": {"AXCheckBox"},
     "tab": {"AXTab", "AXRadioButton"},
     "menu": {"AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXMenuBarItem"},
+    # Chinese role nouns for instant CJK accessibility resolution
+    "输入框": TEXT_ROLES,
+    "搜索框": TEXT_ROLES,
+    "文本框": TEXT_ROLES,
+    "地址栏": TEXT_ROLES,
+    "按钮": BUTTON_ROLES,
+    "按键": BUTTON_ROLES,
+    "链接": {"AXLink"},
+    "复选框": {"AXCheckBox"},
+    "勾选框": {"AXCheckBox"},
+    "标签": {"AXTab", "AXRadioButton"},
+    "标签页": {"AXTab", "AXRadioButton"},
+    "菜单": {"AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXMenuBarItem"},
 }
 ORDINALS = {
     "first": 1,
@@ -65,6 +78,19 @@ ORDINALS = {
     "ninth": 9,
     "tenth": 10,
     "last": -1,
+    "第一个": 1,
+    "第一条": 1,
+    "第一项": 1,
+    "第二个": 2,
+    "第二条": 2,
+    "第二项": 2,
+    "第三个": 3,
+    "第三条": 3,
+    "第三个结果": 3,
+    "第四个": 4,
+    "第五个": 5,
+    "最后一个": -1,
+    "最后一条": -1,
 }
 STOP = {
     "the",
@@ -102,9 +128,24 @@ INTERACTIVE = (
 
 
 def words(text: str) -> list[str]:
-    out = []
+    """Tokenize ASCII words plus CJK runs (whole run, known UI terms, and bigrams)
+    so Chinese UI element names match AX trees locally in <5 ms."""
+    out: list[str] = []
     for w in re.findall(r"[a-z0-9]+", text.lower()):
         out.append(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w)
+    for run in re.findall(r"[\u4e00-\u9fff]+", text):
+        if len(run) <= 4:
+            out.append(run)
+        for term in (*ROLE_WORDS.keys(), *ORDINALS.keys()):
+            if "\u4e00" <= term[0] <= "\u9fff" and term in run and term not in out:
+                out.append(term)
+        if len(run) >= 2:
+            for i in range(len(run) - 1):
+                bg = run[i : i + 2]
+                if bg not in out:
+                    out.append(bg)
+        elif run not in out:
+            out.append(run)
     return out
 
 

@@ -54,52 +54,115 @@ struct OverlayRootView: View {
         let tip = local(pose.tip)
         let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
         let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
+        let localFocus: CGPoint? = model.auraFocus.flatMap { fp in
+            let p = local(fp)
+            return CGRect(origin: .zero, size: size).insetBy(dx: -80, dy: -80).contains(p) ? p : nil
+        }
+        let isPrimary = abs(origin.x) < 1 && abs(origin.y) < 1
+        let isLiveActive = model.auraPhase != .idle || model.state != .idle
+
         ZStack(alignment: .topLeading) {
             Color.clear
+            ScreenEdgeAuraView(
+                phase: model.auraPhase,
+                intensity: model.auraIntensity,
+                setting: model.auraSetting,
+                micLevel: model.micLevel,
+                speakerLevel: model.speakerLevel,
+                focusPoint: localFocus,
+                screenSize: size
+            )
+            .frame(width: size.width, height: size.height)
+            .allowsHitTesting(false)
+
+            // THE ONLY TOP PRESENCE: Expressive official Vivic Cloud centered beneath the menu bar (hidden when idle)
+            if isPrimary && isLiveActive {
+                PresenceDotView(
+                    phase: model.auraPhase,
+                    micLevel: model.micLevel,
+                    speakerLevel: model.speakerLevel,
+                    time: pose.time,
+                    active: isLiveActive
+                )
+                .position(x: size.width / 2, y: 40)
+            }
+
+            // Keep desktop spotless: NEVER draw red ovals or text on every normal click.
+            // Hand-drawn target annotation ONLY appears when awaiting genuine high-risk user confirmation.
+            if let confirm = model.confirm,
+               let fp = localFocus ?? (onThisScreen ? tip : nil) {
+                HandDrawnTargetSketchView(center: fp, note: String(confirm.summary.prefix(14)), screenSize: size)
+            }
+
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
-            if !pose.trail.isEmpty && !Theme.Motion.reduce {
+            // Tapered pearlescent Vivic comet ribbon (only during longer flights, never noisy dots)
+            if pose.trail.count >= 2 && !Theme.Motion.reduce {
                 Canvas { ctx, _ in
-                    for d in pose.trail {
-                        let p = local(d.point)
-                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
-                                 with: .color(Theme.Palette.canopy.opacity(d.alpha)))
+                    let pts = pose.trail.map { local($0.point) }
+                    for i in 0..<(pts.count - 1) {
+                        let frac = Double(i) / Double(max(1, pts.count - 1))
+                        var seg = Path()
+                        seg.move(to: pts[i])
+                        seg.addLine(to: pts[i + 1])
+                        let w = max(0.5, CGFloat(2.8 * (1.0 - frac)))
+                        let col = frac < 0.5 ? VivicBrandStyle.sky : VivicBrandStyle.orchid
+                        ctx.stroke(seg, with: .color(col.opacity(0.38 * (1.0 - frac))),
+                                   style: StrokeStyle(lineWidth: w, lineCap: .round))
                     }
                 }
                 .allowsHitTesting(false)
             }
+            // Delicate pearlescent Vivic click ripple (8pt -> 24pt in 380ms)
             if let r = model.ripple {
-                let k = max(0, (pose.time - r.time) / 0.6)
-                Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
-                    .frame(width: 26, height: 26)
-                    .scaleEffect(0.4 + 1.2 * k)
-                    .opacity(max(0, 0.7 * (1 - k)))
-                    .position(local(r.point))
-                    .allowsHitTesting(false)
+                let k = max(0, (pose.time - r.time) / 0.38)
+                if k <= 1.0 {
+                    Circle()
+                        .stroke(VivicBrandStyle.primaryGradient, lineWidth: 1.35)
+                        .frame(width: 24, height: 24)
+                        .scaleEffect(0.35 + 0.85 * k)
+                        .opacity(max(0, 0.62 * (1 - k)))
+                        .position(local(r.point))
+                        .allowsHitTesting(false)
+                }
             }
-            if model.visible && onThisScreen {
+            // Dedicated Vivic pearlescent gradient AI cursor: appears cleanly ONLY when acting/flying/confirming
+            let showAICursor = model.state == .working || model.state == .thinking || model.flight != nil || model.confirm != nil || !model.voiceOnlyMinimal
+            if model.visible && onThisScreen && showAICursor {
+                let pressScale: CGFloat = {
+                    guard let r = model.ripple else { return 1.0 }
+                    let dt = pose.time - r.time
+                    guard dt >= 0 && dt < 0.22 else { return 1.0 }
+                    // Quick 80ms tactile press detent (0.90) -> 140ms crisp release
+                    return dt < 0.08 ? (1.0 - 0.10 * CGFloat(dt / 0.08)) : (0.90 + 0.10 * CGFloat((dt - 0.08) / 0.14))
+                }()
+                let clampedTilt = max(-6.0, min(6.0, pose.tilt * 0.22))
+                let subtleLift = 1.0 + (pose.scale - 1.0) * 0.30
                 BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
                           burst: model.burstStart.map { pose.time - $0 })
-                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+                    .scaleEffect(subtleLift * pressScale, anchor: UnitPoint(x: 3 / 28, y: 3 / 28))
+                    .rotationEffect(.degrees(clampedTilt), anchor: UnitPoint(x: 3 / 28, y: 3 / 28))
                     .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
                     .allowsHitTesting(false)
-                if let b = model.bubble {
+                if !model.voiceOnlyMinimal, let b = model.bubble {
                     let flip = center.x + 24 + 240 > size.width
                     let w: CGFloat = 264, h: CGFloat = 140
-                    // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
                     let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
                     SpeechBubble(bubble: b, time: pose.time, tailOnLeft: !flip)
                         .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
                         .position(x: x, y: center.y)
                         .allowsHitTesting(false)
                 }
-                // Pill: centred on the body centre, its centre 22 pt + half height below it.
+            }
+            // Human confirmation pill is NEVER gated by `showBuddy` (`model.visible`), and stays clamped on screen.
+            if (onThisScreen && model.visible && !model.voiceOnlyMinimal) || (model.confirm != nil && (onThisScreen || isPrimary)) {
+                let clampedX = min(max(190, center.x), max(190, size.width - 190))
+                let clampedY = min(max(64, center.y + Theme.Buddy.pillGap + 15), max(64, size.height - 52))
                 PillContent(model: model, time: pose.time)
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
                     })
                     .frame(width: 600, height: 60)
-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+                    .position(x: clampedX, y: clampedY)
             }
         }
         .coordinateSpace(name: "overlay")
@@ -131,23 +194,21 @@ struct InkLayer: View {
                     c.clip(to: p)
                 }
                 switch ink.shape {
-                case "circle":
-                    c.stroke(Path(ellipseIn: r), with: .color(ink.color), lineWidth: 3)
-                case "highlight":
-                    let p = Path(roundedRect: r.insetBy(dx: -3, dy: -3), cornerRadius: 6)
-                    c.fill(p, with: .color(ink.color.opacity(0.14)))
-                    c.stroke(p, with: .color(ink.color), lineWidth: 2.5)
+                case "circle", "highlight":
+                    let p = HandDrawnOvalShape().path(in: r.insetBy(dx: -5, dy: -4))
+                    c.stroke(p, with: .color(ink.color), style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
                 case "arrow":
                     guard let e = ink.end else { continue }
                     Self.arrow(&c, from: r.origin, to: CGPoint(x: e.x - origin.x, y: e.y - origin.y), color: ink.color)
                 case "label":
                     Self.label(&c, ink.text ?? "", near: r, size: size, color: ink.color)
                 case "text":
-                    c.draw(c.resolve(Text(ink.text ?? "").font(Theme.Typography.headline).foregroundColor(ink.color)),
+                    c.draw(c.resolve(Text(ink.text ?? "").font(SketchFont.hand(size: 18, bold: true)).foregroundColor(ink.color)),
                            at: CGPoint(x: r.midX, y: r.midY))
                 default:  // rect (inspect)
-                    c.stroke(Path(roundedRect: r, cornerRadius: 6), with: .color(ink.color),
-                             style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    let p = HandDrawnOvalShape().path(in: r.insetBy(dx: -4, dy: -4))
+                    c.stroke(p, with: .color(ink.color),
+                             style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
                 }
             }
         }
@@ -260,6 +321,7 @@ public final class OverlayController {
         panels = NSScreen.screens.map { screen in
             let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
             let p = OverlayPanel(screen: screen, displayID: id)
+            p.sharingType = visibleToCapture ? .readOnly : .none
             let b = CGDisplayBounds(id)
             let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size))
             p.contentView = host

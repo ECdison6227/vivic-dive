@@ -5,14 +5,22 @@ import SwiftUI
 typealias P = Theme.Palette
 typealias T = Theme.Typography
 
-/// The Drop as a brand mark.
+/// Official Vivic pearlescent Cloud brand mark.
 struct DropMark: View {
-    var size: CGFloat = 16
+    var size: CGFloat = 18
     var body: some View {
-        DropShape().fill(Theme.Gradient.body(for: .idle))
-            .overlay(DropShape().stroke(.white.opacity(0.9), lineWidth: 1))
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        ZStack {
+            VivicCloudShape().fill(VivicBrandStyle.primaryGradient)
+            VivicCloudShape().fill(VivicBrandStyle.innerBloom)
+            VivicCloudShape().stroke(.white.opacity(0.9), lineWidth: 0.8)
+            HStack(spacing: max(1.6, size * 0.12)) {
+                Ellipse().fill(VivicBrandStyle.eyeInk).frame(width: max(1.5, size * 0.095), height: max(2.1, size * 0.14))
+                Ellipse().fill(VivicBrandStyle.eyeInk).frame(width: max(1.5, size * 0.095), height: max(2.1, size * 0.14))
+            }
+            .offset(y: size * 0.07)
+        }
+        .frame(width: size * 1.24, height: size)
+        .accessibilityHidden(true)
     }
 }
 

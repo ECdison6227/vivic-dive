@@ -339,6 +339,93 @@ pub struct DrawEvent {
     pub by: Option<DrawBy>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum QueuePriority {
+    Normal,
+    Urgent,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct QueueAdd {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<QueuePriority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insert_front: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_item_ids: Option<Vec<String>>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct QueueCancel {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_active: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct QueuePromote {
+    pub task_id: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct QueueReorder {
+    pub task_ids: Vec<u64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum HubSyncAction {
+    Stage,
+    Remove,
+    Clear,
+    List,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HubSync {
+    pub action: HubSyncAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<Vec<Map<String, Value>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PlaybackReceiptKind {
+    Chunk,
+    Completed,
+    Stopped,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybackReceipt {
+    pub kind: PlaybackReceiptKind,
+    pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub played_ms: Option<f64>,
+}
+
 /// A decoded client event, as the brain receives it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientEvent {
@@ -361,6 +448,12 @@ pub enum ClientEvent {
     RoutinesSet(RoutinesSet),
     AnswerInsert(AnswerInsert),
     DrawEvent(DrawEvent),
+    QueueAdd(QueueAdd),
+    QueueCancel(QueueCancel),
+    QueuePromote(QueuePromote),
+    QueueReorder(QueueReorder),
+    HubSync(HubSync),
+    PlaybackReceipt(PlaybackReceipt),
 }
 
 /// One received text frame: the envelope's fields and the decoded event.
@@ -399,6 +492,12 @@ impl ClientEvent {
             ev::ROUTINES_SET => ClientEvent::RoutinesSet(d(kind, data)?),
             ev::ANSWER_INSERT => ClientEvent::AnswerInsert(d(kind, data)?),
             ev::DRAW_EVENT => ClientEvent::DrawEvent(d(kind, data)?),
+            ev::QUEUE_ADD => ClientEvent::QueueAdd(d(kind, data)?),
+            ev::QUEUE_CANCEL => ClientEvent::QueueCancel(d(kind, data)?),
+            ev::QUEUE_PROMOTE => ClientEvent::QueuePromote(d(kind, data)?),
+            ev::QUEUE_REORDER => ClientEvent::QueueReorder(d(kind, data)?),
+            ev::HUB_SYNC => ClientEvent::HubSync(d(kind, data)?),
+            ev::PLAYBACK_RECEIPT => ClientEvent::PlaybackReceipt(d(kind, data)?),
             other if BRAIN_TO_CLIENT.contains(&other) => return Err(format!("{other} goes brain to client")),
             other => return Err(format!("unknown event {other}")),
         })
@@ -426,6 +525,12 @@ impl ClientEvent {
             ClientEvent::RoutinesSet(_) => ev::ROUTINES_SET,
             ClientEvent::AnswerInsert(_) => ev::ANSWER_INSERT,
             ClientEvent::DrawEvent(_) => ev::DRAW_EVENT,
+            ClientEvent::QueueAdd(_) => ev::QUEUE_ADD,
+            ClientEvent::QueueCancel(_) => ev::QUEUE_CANCEL,
+            ClientEvent::QueuePromote(_) => ev::QUEUE_PROMOTE,
+            ClientEvent::QueueReorder(_) => ev::QUEUE_REORDER,
+            ClientEvent::HubSync(_) => ev::HUB_SYNC,
+            ClientEvent::PlaybackReceipt(_) => ev::PLAYBACK_RECEIPT,
         }
     }
 }
@@ -569,6 +674,10 @@ pub struct LiveActivity {
     pub active: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<u64>,
 }
 
 /// One brain envelope as JSON text: brain frames always carry id, session and ts.

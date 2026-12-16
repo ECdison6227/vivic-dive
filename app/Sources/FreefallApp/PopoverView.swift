@@ -112,13 +112,35 @@ struct PopoverView: View {
     var header: some View {
         HStack(spacing: 8) {
             DropMark(size: 16)
-            Text("Freefall").font(T.headline).foregroundStyle(P.ink)
+            Text("Vivic Dive").font(T.headline).foregroundStyle(P.ink)
             Spacer()
             HStack(spacing: 5) {
                 Circle().fill(statusText.1).frame(width: 6, height: 6)
                 Text(statusText.0).font(T.caption).foregroundStyle(P.ink2)
             }
             .accessibilityElement(children: .combine)
+            Button { state.toggleTaskQueuePanel() } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "checklist").font(.system(size: 12.5)).foregroundStyle(P.ink2).frame(width: 24, height: 24)
+                    if !state.liveQueueItems.isEmpty {
+                        Circle().fill(P.canopy).frame(width: 6, height: 6).offset(x: -1, y: 2)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .help("实时任务队列")
+            .accessibilityLabel("Task queue")
+            Button { state.toggleHubPanel() } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "tray.full").font(.system(size: 12.5)).foregroundStyle(P.ink2).frame(width: 24, height: 24)
+                    if !state.hubItems.isEmpty {
+                        Circle().fill(P.sky).frame(width: 6, height: 6).offset(x: -1, y: 2)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .help("文件中转站（支持拖入文件/照片供 AI 批量使用）")
+            .accessibilityLabel("File staging hub")
             Button(action: openSettings) {
                 Image(systemName: "gearshape").font(.system(size: 13)).foregroundStyle(P.ink2).frame(width: 24, height: 24)
             }
@@ -141,7 +163,7 @@ struct PopoverView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
             .help("Talk: hold \(state.companion.talk.display)")
-            TextField("Ask Freefall to do something", text: $state.draft)
+            TextField("对 Vivic Dive 说或输入任务…", text: $state.draft)
                 .textFieldStyle(.plain)
                 .font(T.body)
                 .foregroundStyle(P.ink)
@@ -163,7 +185,7 @@ struct PopoverView: View {
             Keycap(text: state.companion.talk.display)
             Text("to talk from any app").font(T.caption).foregroundStyle(P.ink2)
             Spacer(minLength: 4)
-            Text("Instant: \u{201C}scroll down\u{201D}").font(T.caption).foregroundStyle(P.ink3).lineLimit(1)
+            Text("瞬时：“往下滑”").font(T.caption).foregroundStyle(P.ink3).lineLimit(1)
                 .help("Instant commands need no model: " + Freefall.instantExamples.joined(separator: ", "))
         }
         .accessibilityElement(children: .combine)
@@ -197,13 +219,13 @@ struct PopoverView: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Live: always-on voice + screen session (README: Live mode).
+    /// Live: always-on full-duplex Vivic Live + screen orchestrator session.
     var liveToggle: some View {
         HStack(spacing: 8) {
             Circle().fill(state.live ? P.canopy : P.ink3).frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Live").font(T.label).foregroundStyle(P.ink)
-                Text(state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts")
+                Text("Vivic Live 全双工").font(T.label).foregroundStyle(P.ink)
+                Text(state.live ? (state.liveDetail ?? "边听边看屏，随时打断与改口") : "接入 Vivic 全双工语音，边说话边操作电脑")
                     .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
             }
             Spacer()

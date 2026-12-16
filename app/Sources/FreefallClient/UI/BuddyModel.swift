@@ -96,6 +96,18 @@ public final class BuddyModel: ObservableObject {
     @Published public var bubble: Bubble?
     @Published public var confirm: Confirm?
     @Published public var micLevel: Double = 0
+    @Published public var speakerLevel: Double = 0
+    @Published public var auraPhase: AuraPhase = .idle
+    @Published public var auraIntensity: Double = 0.0
+    @Published public var auraSetting: AuraIntensity = .standard
+    /// Global Quartz point of the active target, drives directional screen-edge flare & hand-drawn circle.
+    @Published public var auraFocus: CGPoint?
+    /// Short handwritten note beside the hand-drawn target circle (e.g. "点这里发出去").
+    @Published public var targetNote: String?
+    /// Bare handwritten margin task notes (zero boxes, zero buttons).
+    @Published public var marginTasks: [MarginTaskSketch] = []
+    /// Voice-first minimal mode (Sky/Skydive style): only top dot + whisper glow + bare handwritten notes.
+    @Published public var voiceOnlyMinimal: Bool = true
     @Published public var ink: [Ink] = []
     @Published public var visible = true
     @Published public private(set) var burstStart: Double?
@@ -117,6 +129,8 @@ public final class BuddyModel: ObservableObject {
     var errorStart: Double?
     var stateReset: Double?
     var rawLevel: Double = 0
+    var rawSpeakerLevel: Double = 0
+    var auraOverrideUntil: Double = 0
 
     public init() {
         let p = Displays.pointer
@@ -143,6 +157,9 @@ public final class BuddyModel: ObservableObject {
         errorStart = s == .error ? Self.now : nil
         if s == .done { burstStart = Self.now }
         stateReset = (s == .error || s == .done) ? Self.now + 4 : nil
+        if Self.now >= auraOverrideUntil {
+            syncAuraToState(s)
+        }
         if s != .waiting, let c = confirm {
             // Never drop a pending confirmation silently: the brain is blocked
             // on the reply. Leaving the waiting state answers no.
@@ -180,6 +197,43 @@ public final class BuddyModel: ObservableObject {
     }
 
     public func setMicLevel(_ level: Double) { rawLevel = min(1, max(0, level)) }
+    public func setSpeakerLevel(_ level: Double) { rawSpeakerLevel = min(1, max(0, level)) }
+
+    public func setAura(phase: AuraPhase, intensity: Double = 0.72, focus: CGPoint? = nil, holdSeconds: Double = 1.6) {
+        auraPhase = phase
+        auraIntensity = min(1, max(0, intensity))
+        if let focus { auraFocus = focus }
+        if phase == .idle {
+            auraFocus = nil
+            auraOverrideUntil = 0
+        } else {
+            auraOverrideUntil = Self.now + holdSeconds
+        }
+    }
+
+    private func syncAuraToState(_ s: BuddyState) {
+        switch s {
+        case .idle, .paused, .done:
+            auraPhase = .idle
+            auraIntensity = 0
+            auraFocus = nil
+        case .listening:
+            auraPhase = .listening
+            auraIntensity = 0.55
+        case .thinking:
+            auraPhase = .thinking
+            auraIntensity = 0.72
+        case .working:
+            auraPhase = .acting
+            auraIntensity = 0.88
+        case .waiting:
+            auraPhase = .waiting
+            auraIntensity = 0.78
+        case .error:
+            auraPhase = .error
+            auraIntensity = 0.80
+        }
+    }
 
     public func draw(_ i: Ink) {
         ink.append(i)
@@ -241,12 +295,27 @@ public final class BuddyModel: ObservableObject {
         flightRipples = false
     }
 
+    /// Halt any in-flight cursor movement and discard pending landing callbacks (no phantom post-stop click ripple).
+    public func cancelFlight() {
+        previewing = false
+        flight = nil
+        landing.removeAll()
+        flightRipples = false
+        holdUntil = nil
+        var p = pose
+        p.trail = []
+        p.tilt = 0
+        p.scale = 1
+        pose = p
+    }
+
     /// Fly the tip to a global point; `then` runs 50 ms after landing (the click).
     public func fly(to target: CGPoint, then: (() -> Void)? = nil) {
         let t = Self.now
         holdUntil = nil
         previewing = false
         flightRipples = true
+        setAura(phase: .acting, intensity: 0.85, focus: target, holdSeconds: 0.85)
         if Theme.Motion.reduce {
             pose.tip = target
             flight = nil
@@ -289,10 +358,16 @@ public final class BuddyModel: ObservableObject {
         lastAdvance = t
         var p = pose
         p.time = t
-        // mic level: 40 ms attack, 180 ms release
+        // mic & speaker levels: 40 ms attack, 180 ms release
         let tau = rawLevel > micLevel ? 0.04 : 0.18
         let lv = micLevel + (rawLevel - micLevel) * (1 - exp(-dt / tau))
         if abs(lv - micLevel) > 0.002 { micLevel = lv }
+        let sTau = rawSpeakerLevel > speakerLevel ? 0.035 : 0.16
+        let slv = speakerLevel + (rawSpeakerLevel - speakerLevel) * (1 - exp(-dt / sTau))
+        if abs(slv - speakerLevel) > 0.002 { speakerLevel = slv }
+        if auraPhase == .interrupted && t > auraOverrideUntil {
+            syncAuraToState(state)
+        }
 
         if let tr = tracePath, t >= tr.start, flight.map({ $0.finished(at: t) }) ?? true {
             flight = nil  // landed on the pen's start

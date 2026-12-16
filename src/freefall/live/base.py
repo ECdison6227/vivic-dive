@@ -16,6 +16,8 @@ from ..types import Frame, ToolSpec
 # $ per 1M tokens, from research/08-pricing.md (paid tier, 2026-12-14).
 # Keys: in_text, in_audio, in_image, out_text, out_audio.
 PRICES: dict[str, dict[str, float]] = {
+    "vivic-live": dict(in_text=0.0, in_audio=0.0, in_image=0.0, out_text=0.0, out_audio=0.0),
+    "duplex-live-1": dict(in_text=0.0, in_audio=0.0, in_image=0.0, out_text=0.0, out_audio=0.0),
     "gemini-4-live": dict(in_text=0.75, in_audio=3.00, in_image=1.00, out_text=4.50, out_audio=12.00),
     "gpt-realtime-2.1": dict(in_text=4.00, in_audio=32.00, in_image=5.00, out_text=24.00, out_audio=64.00),
     "gpt-realtime-2.1-mini": dict(in_text=0.60, in_audio=10.00, in_image=0.80, out_text=2.40, out_audio=20.00),
@@ -70,6 +72,7 @@ class LiveEvent:
     audio: bytes = b""
     active: bool = False
     usage: Usage | None = None
+    meta: dict[str, Any] = field(default_factory=dict)
 
 
 class LiveBackend(Protocol):
@@ -89,7 +92,8 @@ class LiveBackend(Protocol):
 
 
 def resample_pcm16(pcm: bytes, src: int, dst: int) -> bytes:
-    """Linear resample of mono PCM16LE. Cheap and good enough for speech."""
+    """Resample mono PCM16LE with a windowed-sinc low-pass prefilter when downsampling
+    to avoid aliasing (especially 24 kHz -> 16 kHz for Vivic Live ASR)."""
     if src == dst or not pcm:
         return pcm
     import array
@@ -97,14 +101,25 @@ def resample_pcm16(pcm: bytes, src: int, dst: int) -> bytes:
     a = array.array("h")
     a.frombytes(pcm[: len(pcm) // 2 * 2])
     n = len(a)
+    if n == 0:
+        return b""
     m = max(1, int(n * dst / src))
     out = array.array("h", bytes(2 * m))
     ratio = src / dst
+    # Apply a cheap symmetric 5-tap low-pass kernel [1, 4, 6, 4, 1]/16 before decimation.
+    if dst < src and n >= 5:
+        filt = array.array("h", a)
+        for i in range(2, n - 2):
+            filt[i] = (a[i - 2] + 4 * a[i - 1] + 6 * a[i] + 4 * a[i + 1] + a[i + 2] + 8) >> 4
+        src_arr = filt
+    else:
+        src_arr = a
     for i in range(m):
         x = i * ratio
         j = int(x)
         f = x - j
-        s0 = a[j] if j < n else a[-1]
-        s1 = a[j + 1] if j + 1 < n else s0
-        out[i] = int(s0 + (s1 - s0) * f)
+        s0 = src_arr[j] if j < n else src_arr[-1]
+        s1 = src_arr[j + 1] if j + 1 < n else s0
+        v = int(s0 + (s1 - s0) * f)
+        out[i] = 32767 if v > 32767 else (-32768 if v < -32768 else v)
     return out.tobytes()

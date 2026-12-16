@@ -25,8 +25,12 @@ public struct SessionConfig {
     public var autoConfirm: Bool? = nil
     public var staleMs: Double = 1500
     /// The companion flies to each pointer or element action. It flies
-    /// alongside the action: the action never waits for it to land.
+    /// alongside the action: the action never waits for it to land unless
+    /// `waitForCursorFlight` is enabled.
     public var flyToTargets = true
+    /// Wait for the AI mouse cursor to visibly glide onto each target before clicking/pressing,
+    /// so multi-step actions show each button click clearly in sequence.
+    public var waitForCursorFlight = false
     /// Stop a running command when the user touches the mouse or keyboard.
     /// nil = by mode: on for drive and dry-run, off for background (the user
     /// keeps working while Freefall acts inside another app; Esc twice still
@@ -94,6 +98,11 @@ public struct SessionEvents {
     public var axQuery: (AXQuery, Int, Double) -> Void = { _, _, _ in }  // (query, elements, ms)
     /// A point or ink line was shown on the overlay.
     public var guide: (GuideMark) -> Void = { _ in }
+    public var queueUpdated: (QueueUpdated) -> Void = { _ in }
+    public var hubUpdated: (HubUpdated) -> Void = { _ in }
+    public var auraState: (AuraStateEvent) -> Void = { _ in }
+    public var liveCard: (LiveCardEvent) -> Void = { _ in }
+    public var voiceOut: (Data) -> Void = { _ in }
     public init() {}
 }
 
@@ -106,7 +115,7 @@ public final class ClientSession {
     public var confirmCountdown: Double
     /// Live voice playback, copied from `config` so turning spoken replies off
     /// in Settings silences the session that is already open.
-    public var speakLive: Bool { didSet { if oldValue, !speakLive { voice.flush() } } }
+    public var speakLive: Bool { didSet { if oldValue, !speakLive { voice.flush(); duplexAudio.interruptAndFlush() } } }
     public var events = SessionEvents()
     public let clock = SessionClock()
     public let executor: Executor
@@ -151,7 +160,10 @@ public final class ClientSession {
     let work = DispatchQueue(label: "freefall.exec")
     let axWork = DispatchQueue(label: "freefall.ax")
     public private(set) var live: LiveState?
+    public private(set) var currentEpoch: Int = 1
+    public private(set) var activeRunID: String?
     lazy var voice = VoicePlayer()
+    public lazy var duplexAudio = DuplexAudioEngine()
     var lastState: ClientState?
     var lastFocus: (role: String, title: String, context: String)?
     var lastFocusAfter: String?  // the last command run when `lastFocus` was read
@@ -236,8 +248,28 @@ public final class ClientSession {
         connection.onOpen = { [weak self] in self?.opened() }
         connection.onEvent = { [weak self] in self?.handle($0) }
         connection.onMedia = { [weak self] m in
-            guard let self, m.kind == .voice, self.speakLive, !self.stopped else { return }
-            self.voice.play(m.payload)
+            guard let self, m.kind == .voice, !self.stopped else { return }
+            self.events.voiceOut(m.payload)
+            guard self.speakLive else { return }
+            self.duplexAudio.play(m.payload, runID: self.activeRunID)
+        }
+        duplexAudio.onSpeakerLevel = { [weak self] lv in
+            DispatchQueue.main.async { self?.overlay?.model.setSpeakerLevel(lv) }
+        }
+        duplexAudio.onChunkPlayed = { [weak self] runID, chunkID in
+            DispatchQueue.main.async {
+                self?.sendPlaybackReceipt(kind: "chunk", runID: runID, chunkID: chunkID)
+            }
+        }
+        duplexAudio.onRunDrained = { [weak self] runID in
+            DispatchQueue.main.async {
+                self?.sendPlaybackReceipt(kind: "completed", runID: runID)
+            }
+        }
+        duplexAudio.onPlaybackStopped = { [weak self] runID, playedMs in
+            DispatchQueue.main.async {
+                self?.sendPlaybackReceipt(kind: "stopped", runID: runID, playedMs: playedMs)
+            }
         }
         connection.onClose = { [weak self] why in
             self?.events.disconnected(why)
@@ -288,6 +320,8 @@ public final class ClientSession {
         capturing = true  // no more retries
         capturer?.stop()
         tap?.stop()
+        duplexAudio.stop()
+        overlay?.model.setAura(phase: .idle, intensity: 0)
         stateTimer?.invalidate()
         blankTimer?.invalidate()
         connection.close()
@@ -475,6 +509,37 @@ public final class ClientSession {
     public func stopLive() {
         send(EventType.liveStop, [String: String]())
         voice.flush()
+        duplexAudio.interruptAndFlush()
+    }
+
+    // MARK: - Vivic Dive Queue, Hub & Playback Receipt Senders
+
+    public func sendQueueAdd(title: String? = nil, batch: [String]? = nil, priority: String = "normal",
+                             insertFront: Bool = false, hubItemIDs: [String]? = nil) {
+        send(EventType.queueAdd, QueueAdd(title: title, batch: batch, priority: priority,
+                                          insertFront: insertFront, hubItemIDs: hubItemIDs))
+    }
+
+    public func sendQueueCancel(taskID: Int? = nil, all: Bool = false, includeActive: Bool = true, reason: String? = nil) {
+        send(EventType.queueCancel, QueueCancel(taskID: taskID, all: all ? true : nil,
+                                                includeActive: all ? includeActive : nil, reason: reason))
+    }
+
+    public func sendQueuePromote(taskID: Int) {
+        send(EventType.queuePromote, QueuePromote(taskID: taskID))
+    }
+
+    public func sendQueueReorder(taskIDs: [Int]) {
+        send(EventType.queueReorder, QueueReorder(taskIDs: taskIDs))
+    }
+
+    public func sendHubSync(action: String, items: [[String: JSONValue]]? = nil, itemIDs: [String]? = nil, group: String? = nil) {
+        send(EventType.hubSync, HubSync(action: action, items: items, itemIDs: itemIDs, group: group))
+    }
+
+    public func sendPlaybackReceipt(kind: String, runID: String, chunkID: String? = nil, playedMs: Double? = nil) {
+        guard connection.isOpen else { return }
+        send(EventType.playbackReceipt, PlaybackReceipt(kind: kind, runID: runID, chunkID: chunkID, playedMs: playedMs))
     }
 
     func answerAX(_ q: AXQuery) {
@@ -660,6 +725,7 @@ public final class ClientSession {
             if let c = try? env.payload(SessionCreated.self) {
                 sessionID = c.session
                 events.connected(c)
+                sendHubSync(action: "list")
             }
         case EventType.labelUpdated:
             if let l = try? env.payload(LabelUpdated.self) {
@@ -676,6 +742,17 @@ public final class ClientSession {
         case EventType.commands:
             guard !takeoverPending else { return }  // old commands may still be in flight
             if let c = try? env.payload(CommandsEvent.self) {
+                if let ep = c.epoch {
+                    if ep < currentEpoch {
+                        // Reply immediately so the brain never hangs 30s waiting for a dropped stale epoch.
+                        let staleResults = c.cmds.map {
+                            CommandResult(cmdID: $0.cmd_id, ok: false, at: 0, error: "stale_epoch")
+                        }
+                        send(EventType.commandResults, CommandResults(results: staleResults))
+                        return
+                    }
+                    currentEpoch = ep
+                }
                 queue += c.cmds.map { var w = $0; if w.frame_seq == nil { w.frame_seq = c.frame_seq }; return w }
                 pump()
             }
@@ -698,6 +775,24 @@ public final class ClientSession {
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
+                if let ov = overlay {
+                    let kind: MarginTaskSketch.Kind = {
+                        switch t.state {
+                        case "active": return .active
+                        case "done": return .done
+                        case "stopped": return .cancelled
+                        default: return .queued
+                        }
+                    }()
+                    let tid = Int(t.task_id) ?? abs(t.task_id.hashValue % 10000)
+                    let sketch = MarginTaskSketch(id: tid, title: t.title, kind: kind, note: t.notes?.last)
+                    if let idx = ov.model.marginTasks.firstIndex(where: { $0.id == tid }) {
+                        ov.model.marginTasks[idx] = sketch
+                    } else {
+                        ov.model.marginTasks.append(sketch)
+                    }
+                    if ov.model.marginTasks.count > 4 { ov.model.marginTasks.removeFirst(ov.model.marginTasks.count - 4) }
+                }
                 events.task(t)
             }
         case EventType.axQuery:
@@ -705,7 +800,11 @@ public final class ClientSession {
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
                 live = l.on ? l : nil
-                if !l.on { voice.flush() }
+                if !l.on {
+                    voice.flush()
+                    duplexAudio.interruptAndFlush()
+                    overlay?.model.setAura(phase: .idle, intensity: 0)
+                }
                 overlay?.model.set(state: l.on ? .listening : .idle)
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)
@@ -717,9 +816,52 @@ public final class ClientSession {
             }
         case EventType.liveActivity:
             if let a = try? env.payload(LiveActivity.self) {
-                if a.interrupted == true { voice.flush() }
+                if let ep = a.epoch, ep > currentEpoch { currentEpoch = ep }
+                if let rid = a.run_id, !rid.isEmpty {
+                    if a.who == "agent" && a.active {
+                        activeRunID = rid
+                        duplexAudio.beginRun(rid)
+                    } else if a.who == "agent" && !a.active && a.interrupted != true {
+                        duplexAudio.markRunEnded(rid)
+                    }
+                }
+                if a.interrupted == true {
+                    voice.flush()
+                    duplexAudio.interruptAndFlush()
+                    activeRunID = nil
+                }
                 if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
                 events.liveActivity(a)
+            }
+        case EventType.queueUpdated:
+            if let q = try? env.payload(QueueUpdated.self) { events.queueUpdated(q) }
+        case EventType.hubUpdated:
+            if let h = try? env.payload(HubUpdated.self) { events.hubUpdated(h) }
+        case EventType.hubAction:
+            guard !takeoverPending, config.mode != .dryRun, config.mode != .guide else { return }
+            if let act = try? env.payload(HubAction.self) {
+                DispatchQueue.main.async { _ = HubActionBridge.perform(act) }
+            }
+        case EventType.auraState:
+            if let aura = try? env.payload(AuraStateEvent.self) {
+                if let ep = aura.epoch, ep > currentEpoch { currentEpoch = ep }
+                let focusPt: CGPoint? = {
+                    guard let f = aura.focus, f.count == 2, let m = latest else { return nil }
+                    let g = m.toGlobal(f[0], f[1])
+                    return CGPoint(x: g.x, y: g.y)
+                }()
+                let phase = AuraPhase(wire: aura.phase)
+                let rawDetail = (aura.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let isRawCmd = ["click ", "double ", "move ", "drag ", "scroll ", "press ", "type ", "wait "]
+                    .contains { rawDetail.lowercased().hasPrefix($0) }
+                overlay?.model.targetNote = (phase == .acting && focusPt != nil && !rawDetail.isEmpty && !isRawCmd) ? rawDetail : nil
+                overlay?.model.setAura(phase: phase, intensity: aura.intensity ?? 0.72, focus: focusPt,
+                                       holdSeconds: phase == .interrupted ? 0.55 : 2.5)
+                events.auraState(aura)
+            }
+        case EventType.liveCard:
+            if let card = try? env.payload(LiveCardEvent.self) {
+                events.liveCard(card)
             }
         case EventType.clockReport:
             if let c = try? env.payload(ClockReport.self) { events.clock(c) }
@@ -1009,20 +1151,44 @@ public final class ClientSession {
             finish(cmd, out)
             return
         }
-        // The action runs now; the Drop flies to the target alongside it.
-        if let pt = command.point, let m = mapping, let o = overlay, config.flyToTargets {
-            let g = m.toGlobal(Double(pt.x), Double(pt.y))
-            o.model.fly(to: CGPoint(x: g.x, y: g.y))
-        }
-        work.async { [weak self] in
-            // Stopped while this waited on the queue: post nothing.
+        let runWork: () -> Void = { [weak self] in
             guard let self, self.generation == ticket else { return }
-            let out = backend.execute(command, mapping: mapping)
-            DispatchQueue.main.async {
-                guard self.generation == ticket else { return }
-                self.finish(cmd, out)
+            self.work.async { [weak self] in
+                // Stopped while this waited on the queue: post nothing.
+                guard let self, self.generation == ticket else { return }
+                let out = backend.execute(command, mapping: mapping)
+                DispatchQueue.main.async {
+                    guard self.generation == ticket else { return }
+                    if self.config.waitForCursorFlight && out.ok {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+                            guard let self, self.generation == ticket else { return }
+                            self.finish(cmd, out)
+                        }
+                    } else {
+                        self.finish(cmd, out)
+                    }
+                }
             }
         }
+        // Fly the AI cursor to the target; when paced, wait for landing (with independent watchdog so hide() can never stall).
+        if let pt = command.point, let m = mapping, let o = overlay, config.flyToTargets {
+            let g = m.toGlobal(Double(pt.x), Double(pt.y))
+            let targetPt = CGPoint(x: g.x, y: g.y)
+            if config.waitForCursorFlight {
+                var fired = false
+                let fireOnce = {
+                    guard !fired else { return }
+                    fired = true
+                    runWork()
+                }
+                o.model.fly(to: targetPt) { fireOnce() }
+                let watchdog = (o.model.flight?.duration ?? 0.35) + 0.25
+                DispatchQueue.main.asyncAfter(deadline: .now() + watchdog) { fireOnce() }
+                return
+            }
+            o.model.fly(to: targetPt)
+        }
+        runWork()
     }
 
     /// What the brain gets for one command: `error` and `observed` only,
@@ -1036,24 +1202,48 @@ public final class ClientSession {
             return
         }
         let mapping = latest
-        if let o = overlay, let c = entry.snapshot.center, config.flyToTargets, !command.isShow {
-            o.model.fly(to: CGPoint(x: c.x, y: c.y))
-        }
-        work.async { [weak self] in
-            // Stopped while this waited on the queue: post nothing.
+        let runElementWork: () -> Void = { [weak self] in
             guard let self, self.generation == ticket else { return }
-            let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
-                                             axOnly: cmd.ax_only == true)
-            DispatchQueue.main.async {
-                guard self.generation == ticket else { return }
-                if out.ok, case .draw(let d) = command, let area = out.area {
-                    self.runDraw(cmd, d, mapping: mapping, element: (entry.ref, area), ticket: ticket)
-                    return
+            self.work.async { [weak self] in
+                // Stopped while this waited on the queue: post nothing.
+                guard let self, self.generation == ticket else { return }
+                let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
+                                                 axOnly: cmd.ax_only == true)
+                DispatchQueue.main.async {
+                    guard self.generation == ticket else { return }
+                    if out.ok, case .draw(let d) = command, let area = out.area {
+                        self.runDraw(cmd, d, mapping: mapping, element: (entry.ref, area), ticket: ticket)
+                        return
+                    }
+                    if out.ok, command.isShow { self.show(command, mapping: mapping, outcome: out) }
+                    if self.config.waitForCursorFlight && out.ok && !command.isShow {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+                            guard let self, self.generation == ticket else { return }
+                            self.finish(cmd, out)
+                        }
+                    } else {
+                        self.finish(cmd, out)
+                    }
                 }
-                if out.ok, command.isShow { self.show(command, mapping: mapping, outcome: out) }
-                self.finish(cmd, out)
             }
         }
+        if let o = overlay, let c = entry.snapshot.center, config.flyToTargets, !command.isShow {
+            let targetPt = CGPoint(x: c.x, y: c.y)
+            if config.waitForCursorFlight {
+                var fired = false
+                let fireOnce = {
+                    guard !fired else { return }
+                    fired = true
+                    runElementWork()
+                }
+                o.model.fly(to: targetPt) { fireOnce() }
+                let watchdog = (o.model.flight?.duration ?? 0.35) + 0.25
+                DispatchQueue.main.asyncAfter(deadline: .now() + watchdog) { fireOnce() }
+                return
+            }
+            o.model.fly(to: targetPt)
+        }
+        runElementWork()
     }
 
     func commandResult(_ cmd: WireCommand, _ out: ExecOutcome) -> CommandResult {
@@ -1106,7 +1296,7 @@ public final class ClientSession {
     func halt(nack scope: NackScope?) {
         let interruptPlan = scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
         planning = false
-        overlay?.model.cancelPreview()  // nothing previewed runs after a stop
+        overlay?.model.cancelFlight()  // drop any in-flight cursor glide & pending click ripples immediately
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
         insertPending = false

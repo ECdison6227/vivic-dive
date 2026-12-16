@@ -13,6 +13,7 @@ from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict
 from io import BytesIO
 
+from pathlib import Path
 from PIL import Image
 
 from .. import draw, instant
@@ -34,6 +35,7 @@ from ..redact import error_text, redact
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
+from ..orchestrator import CausalLedger, FileStagingHub, LiveTaskQueue
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
@@ -276,6 +278,15 @@ class Session:
         self.ax_windows = []  # target window rects from the last ax.result, frame px
         self.ax_frame = None  # [w, h] of the frame those rects belong to
         self.elements = ElementStore()  # accessibility element tables (ax.elements)
+        # Vivic Dive orchestrator: full-duplex revision ledger, live controllable
+        # task queue, and AI-aware file staging hub (Huawei SuperHub style).
+        self.ledger = CausalLedger()
+        self.live_queue = LiveTaskQueue()
+        hub_root = (Path(cfg.data_dir) / "hub") if getattr(cfg, "data_dir", "") and cfg.data_dir != ":memory:" else None
+        self.file_hub = FileStagingHub(hub_root)
+        self._active_queue_id: int | None = None
+        self._queue_pump_task: asyncio.Task | None = None
+        self._last_aura: tuple[str, float, str] | None = None
         # Acting modes: earlier tasks and how they ended, oldest first, so
         # "make it bigger" or "go back to the game" means something. Part of
         # the user's Memory: kept only while memory is on (memory.set with
@@ -329,8 +340,336 @@ class Session:
         if value != self.status:
             self.status = value
             await self.emit("computer.label.updated", label=value)
+            phase_map = {
+                "Listening": ("listening", 0.45),
+                "Thinking": ("thinking", 0.72),
+                "Working": ("acting", 0.88),
+                "Waiting for you": ("waiting", 0.78),
+                "Paused": ("idle", 0.0),
+                "Idle": ("idle", 0.0),
+            }
+            phase, intensity = phase_map.get(value, ("idle", 0.0))
+            await self.emit_aura(phase, intensity=intensity, detail=value)
+
+    async def emit_aura(
+        self,
+        phase: str,
+        *,
+        intensity: float = 0.65,
+        focus: tuple[float, float] | None = None,
+        detail: str = "",
+    ) -> None:
+        if "aura" not in self.capabilities:
+            return
+        clamped = max(0.0, min(1.0, float(intensity)))
+        sig = (phase, round(clamped, 2), detail[:40])
+        if focus is None and sig == self._last_aura:
+            return
+        self._last_aura = sig
+        payload: dict = {"phase": phase, "intensity": clamped, "epoch": self.ledger.epoch}
+        if focus is not None:
+            payload["focus"] = [float(focus[0]), float(focus[1])]
+        if detail:
+            payload["detail"] = detail[:80]
+        await self.emit("aura.state", **payload)
+
+    async def publish_queue(self) -> None:
+        if "queue" not in self.capabilities:
+            return
+        snap = self.live_queue.snapshot()
+        await self.emit(
+            "queue.updated",
+            seq=snap["seq"],
+            active_id=snap["active_id"],
+            queued_count=snap["queued_count"],
+            items=snap["items"],
+            history=snap["history"],
+        )
+
+    async def publish_hub(self) -> None:
+        if "hub" not in self.capabilities:
+            return
+        snap = self.file_hub.snapshot()
+        await self.emit(
+            "hub.updated",
+            seq=snap["seq"],
+            count=snap["count"],
+            groups=snap["groups"],
+            items=snap["items"],
+        )
+
+    async def enqueue_task(
+        self,
+        title: str,
+        *,
+        priority: str = "normal",
+        insert_front: bool = False,
+        origin: str = "user",
+        mode: str | None = None,
+        hub_item_ids: list[str] | None = None,
+    ):
+        task = self.live_queue.add(
+            title,
+            priority="urgent" if (insert_front or priority == "urgent") else "normal",
+            origin=origin,
+            epoch=self.ledger.epoch,
+            mode=mode,
+            hub_item_ids=hub_item_ids,
+            insert_front=insert_front,
+        )
+        self.ledger.bind_task(task.id, task.epoch)
+        await self.publish_queue()
+        self._ensure_queue_pump()
+        return task
+
+    async def enqueue_batch(
+        self,
+        titles: list[str],
+        *,
+        origin: str = "batch",
+        mode: str | None = None,
+        hub_item_ids: list[str] | None = None,
+    ):
+        added = self.live_queue.add_batch(
+            titles,
+            origin=origin,
+            epoch=self.ledger.epoch,
+            mode=mode,
+            hub_item_ids=hub_item_ids,
+        )
+        for t in added:
+            self.ledger.bind_task(t.id, t.epoch)
+        await self.publish_queue()
+        self._ensure_queue_pump()
+        return added
+
+    async def promote_queued_task(self, task_id: int):
+        t = self.live_queue.promote(task_id)
+        if t is not None:
+            await self.publish_queue()
+        return t
+
+    async def cancel_queued_task(self, task_id: int, *, reason: str = "用户取消", notify_live: bool = True) -> dict:
+        t, was_active = self.live_queue.cancel(task_id, reason=reason)
+        if t is None:
+            return {"ok": False, "error": f"任务 #{task_id} 不存在或已结束"}
+        self.ledger.cancel_task(task_id)
+        if was_active and self._active_queue_id == task_id:
+            await self.stop(notify=False, clear_queue=False)
+            self._active_queue_id = None
+        if self.live is not None:
+            rel = getattr(self.live.backend, "release_task_call", None)
+            if rel is not None:
+                with suppress(Exception):
+                    await rel(task_id, status="cancelled", summary=f"任务 #{task_id} 已取消（{reason}）")
+        await self.publish_queue()
+        if notify_live and self.live is not None:
+            push = getattr(self.live.backend, "push_thinking", None)
+            if push is not None:
+                await push(f"[任务已取消] #{t.id} {t.title}（{reason}）")
+        self._ensure_queue_pump()
+        return {
+            "ok": True,
+            "task_id": task_id,
+            "was_active": was_active,
+            "summary": f"已取消任务 #{task_id}：{t.title}",
+        }
+
+    async def cancel_all_queued(self, *, include_active: bool = True, reason: str = "已清空任务列表") -> list[int]:
+        cancelled, had_active = self.live_queue.cancel_all(include_active=include_active, reason=reason)
+        for tid in cancelled:
+            self.ledger.cancel_task(tid)
+        if had_active:
+            await self.stop(notify=False)
+            self._active_queue_id = None
+        await self.publish_queue()
+        return cancelled
+
+    def _ensure_queue_pump(self) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if self._queue_pump_task is None or self._queue_pump_task.done():
+            self._queue_pump_task = loop.create_task(self._pump_queue())
+
+    async def _pump_queue(self) -> None:
+        """Execute queued UI tasks strictly one at a time at safe points,
+        reporting concise progress back to Vivic Live when valid in the ledger."""
+        try:
+            while True:
+                if self.guard_tripped():
+                    return
+                if self.turn_busy():
+                    await asyncio.sleep(0.15)
+                    continue
+                nxt = self.live_queue.start_next()
+                if nxt is None:
+                    return
+                if not self.ledger.is_task_valid(nxt.id, nxt.epoch):
+                    self.live_queue.cancel(nxt.id, reason="指令已过期")
+                    await self.publish_queue()
+                    continue
+                self._active_queue_id = nxt.id
+                self._active_task_epoch = nxt.epoch
+                await self.publish_queue()
+                await self.emit_aura("acting", intensity=0.88, detail=nxt.title[:36])
+                prompt_text = nxt.title
+                if nxt.hub_item_ids:
+                    items = [self.file_hub.get(iid) for iid in nxt.hub_item_ids]
+                    desc = [f"{i.id}:{i.title}({i.kind}/{i.group})" for i in items if i is not None]
+                    if desc:
+                        prompt_text = f"{nxt.title}\n[关联文件中转站条目: {'; '.join(desc)}]"
+                try:
+                    if self.turn_busy():
+                        # Another turn raced ahead during await; re-queue cleanly without failing
+                        nxt.status = "queued"
+                        self._active_queue_id = None
+                        self._active_task_epoch = None
+                        await self.publish_queue()
+                        await asyncio.sleep(0.15)
+                        continue
+                    self._last_done_outcome = ""
+                    self._last_say_outcome = ""
+                    saved_mode = self.mode if nxt.mode else None
+                    try:
+                        await self.start(prompt_text, mode=nxt.mode, user=(nxt.origin == "user"))
+                        started_key = self.current
+                        job = self.job
+                        if job is not None:
+                            await asyncio.gather(job, return_exceptions=True)
+                    finally:
+                        if saved_mode is not None:
+                            self.mode = saved_mode
+                    still = self.live_queue.get(nxt.id)
+                    if still is not None and still.status in ("active", "waiting"):
+                        failed = started_key is not None and started_key in self.stopped
+                        self.live_queue.finish(
+                            nxt.id,
+                            status="failed" if failed else "done",
+                            note="未完成或已中止" if failed else "已完成",
+                        )
+                        if self.live is not None:
+                            if self.ledger.should_speak_commentary(nxt.id, nxt.epoch):
+                                push = getattr(self.live.backend, "push_commentary", None)
+                                if push is not None:
+                                    outcome_note = str(
+                                        getattr(self, "_last_done_outcome", "")
+                                        or getattr(self, "_last_say_outcome", "")
+                                        or ""
+                                    ).strip()[:140]
+                                    if failed:
+                                        msg = f"任务「{nxt.title[:40]}」没有完全成功。"
+                                    elif outcome_note:
+                                        msg = f"任务「{nxt.title[:40]}」已完成，结果：{outcome_note}。"
+                                    else:
+                                        msg = f"任务「{nxt.title[:40]}」已完成。"
+                                    await push(msg, task_id=nxt.id, status="failed" if failed else "completed")
+                            else:
+                                rel = getattr(self.live.backend, "release_task_call", None)
+                                if rel is not None:
+                                    with suppress(Exception):
+                                        await rel(nxt.id, status="cancelled", summary="旧任务已作废")
+                except Exception as exc:
+                    self.live_queue.finish(nxt.id, status="failed", error=error_text(exc)[:200])
+                    if self.live is not None:
+                        if self.ledger.should_speak_commentary(nxt.id, nxt.epoch):
+                            push = getattr(self.live.backend, "push_commentary", None)
+                            if push is not None:
+                                await push(
+                                    f"任务「{nxt.title[:40]}」执行出错：{error_text(exc)[:80]}",
+                                    task_id=nxt.id,
+                                    status="failed",
+                                )
+                        else:
+                            rel = getattr(self.live.backend, "release_task_call", None)
+                            if rel is not None:
+                                with suppress(Exception):
+                                    await rel(nxt.id, status="cancelled", summary="任务已中止")
+                finally:
+                    self._active_queue_id = None
+                    self._active_task_epoch = None
+                    with suppress(Exception):
+                        await self.publish_queue()
+        except asyncio.CancelledError:
+            return
+
+    async def handle_hub_tool(
+        self,
+        *,
+        op: str,
+        item_id: str = "",
+        item_ids: list[str] | None = None,
+        group: str | None = None,
+        kind: str | None = None,
+        text: str = "",
+        title: str = "",
+        strip_exif: bool = True,
+    ) -> dict:
+        if op == "list":
+            items = [i.to_dict() for i in self.file_hub.list(group=group, kind=kind)]
+            return {"ok": True, "count": len(items), "items": items, "summary": self.file_hub.prompt_summary()}
+        if op == "read":
+            iid = item_id or (item_ids[0] if item_ids else "")
+            if not iid:
+                return {"ok": False, "error": "缺少 item_id"}
+            return self.file_hub.read_untrusted(iid)
+        if op == "stage":
+            if not text.strip():
+                return {"ok": False, "error": "缺少待暂存的 text"}
+            it = self.file_hub.stage_text(text, title=title or None, group=group, source="ai")
+            await self.publish_hub()
+            return {"ok": True, "item": it.to_dict(), "summary": f"已暂存到中转站（{it.id}）"}
+        if op in ("copy_to_clipboard", "pick_dialog"):
+            if self.mode in ("dry-run", "guide") or self.stopping or self.guard_tripped():
+                return {"ok": False, "error": f"当前模式（{self.mode}）或停止状态下禁止执行中转站剪贴板/对话框动作"}
+            chosen = self.file_hub.resolve_items(item_ids or ([item_id] if item_id else None), group=group, kind=kind)
+            if not chosen:
+                return {"ok": False, "error": "中转站没有匹配的条目"}
+            file_items = [i for i in chosen if i.path]
+            if file_items:
+                try:
+                    paths = await asyncio.to_thread(
+                        self.file_hub.prepare_clean_paths, [i.id for i in file_items], strip_exif=strip_exif
+                    )
+                except ValueError as exc:
+                    return {"ok": False, "error": str(exc)}
+                if not paths:
+                    return {"ok": False, "error": "所选文件在磁盘上已不存在"}
+                action = "pick_dialog" if op == "pick_dialog" else "copy_files"
+                await self.emit(
+                    "hub.action", action=action, paths=paths, strip_exif=strip_exif, item_ids=[i.id for i in file_items]
+                )
+                return {
+                    "ok": True,
+                    "action": action,
+                    "count": len(paths),
+                    "paths": paths,
+                    "summary": f"已将 {len(paths)} 个文件{'注入文件选择框' if action == 'pick_dialog' else '写入系统剪贴板，可直接粘贴'}",
+                }
+            # Text-only items
+            joined = "\n".join(i.text for i in chosen if i.text)
+            await self.emit("hub.action", action="copy_text", text=joined, item_ids=[i.id for i in chosen])
+            return {
+                "ok": True,
+                "action": "copy_text",
+                "count": len(chosen),
+                "summary": f"已将 {len(chosen)} 条文本写入剪贴板",
+            }
+        if op == "remove":
+            ids = list(item_ids or []) + ([item_id] if item_id else [])
+            removed = self.file_hub.remove(ids)
+            await self.publish_hub()
+            return {"ok": True, "removed": removed}
+        if op == "clear":
+            n = self.file_hub.clear(group=group)
+            await self.publish_hub()
+            return {"ok": True, "cleared": n, "summary": f"已从中转站移除 {n} 项（硬盘原文件未删）"}
+        return {"ok": False, "error": f"不支持的中转站操作: {op}"}
 
     async def request(self, key, kind, timeout, **data):
+        if kind == "computer.commands" and "epoch" not in data:
+            data["epoch"] = getattr(self, "_active_task_epoch", None) or self.ledger.epoch
         future = self.pending[key] = asyncio.get_running_loop().create_future()
         try:
             await self.emit(kind, **data)
@@ -695,6 +1034,78 @@ class Session:
                     else:
                         self.stopped.discard(key)
                     await self.publish_tasks()
+            case "queue.add":
+                batch = d.get("batch")
+                hub_ids = d.get("hub_item_ids") if isinstance(d.get("hub_item_ids"), list) else None
+                if isinstance(batch, list) and batch:
+                    await self.enqueue_batch([str(x) for x in batch], origin="user", hub_item_ids=hub_ids)
+                else:
+                    title = str(d.get("title") or "").strip()
+                    if not title:
+                        raise ValueError("empty queue title")
+                    await self.enqueue_task(
+                        title,
+                        priority=str(d.get("priority") or "normal"),
+                        insert_front=d.get("insert_front") is True,
+                        origin="user",
+                        hub_item_ids=hub_ids,
+                    )
+            case "queue.cancel":
+                if d.get("all") is True:
+                    await self.cancel_all_queued(
+                        include_active=d.get("include_active", True) is True,
+                        reason=str(d.get("reason") or "用户清空队列"),
+                    )
+                else:
+                    tid = d.get("task_id")
+                    if type(tid) is not int:
+                        raise ValueError("invalid task_id")
+                    await self.cancel_queued_task(tid, reason=str(d.get("reason") or "用户取消"))
+            case "queue.promote":
+                tid = d.get("task_id")
+                if type(tid) is not int:
+                    raise ValueError("invalid task_id")
+                await self.promote_queued_task(tid)
+            case "queue.reorder":
+                ids = d.get("task_ids")
+                if not isinstance(ids, list) or not all(type(x) is int for x in ids):
+                    raise ValueError("invalid task_ids")
+                if self.live_queue.reorder(ids):
+                    await self.publish_queue()
+            case "hub.sync":
+                action = d.get("action")
+                if action == "stage":
+                    items = d.get("items") if isinstance(d.get("items"), list) else []
+                    self.file_hub.sync_from_client(items)
+                elif action == "remove":
+                    ids = [str(x) for x in (d.get("item_ids") or [])]
+                    self.file_hub.remove(ids)
+                elif action == "clear":
+                    self.file_hub.clear(group=d.get("group"))
+                elif action != "list":
+                    raise ValueError("invalid hub.sync action")
+                await self.publish_hub()
+            case "playback.receipt":
+                kind = d.get("kind")
+                run_id = str(d.get("run_id") or "")
+                if not run_id:
+                    raise ValueError("missing run_id")
+                if kind == "chunk":
+                    chunk_id = str(d.get("chunk_id") or "")
+                    _, resolved_chunk_id = self.ledger.ack_chunk_resolved(run_id, chunk_id)
+                    if resolved_chunk_id and self.live is not None and hasattr(self.live.backend, "ack_chunk"):
+                        await self.live.backend.ack_chunk(run_id, resolved_chunk_id)
+                elif kind == "completed":
+                    self.ledger.mark_playback_completed(run_id)
+                    if self.live is not None and hasattr(self.live.backend, "report_playback_completed"):
+                        await self.live.backend.report_playback_completed(run_id)
+                elif kind == "stopped":
+                    played_ms = float(d.get("played_ms") or 0.0)
+                    self.ledger.mark_playback_stopped(run_id, played_ms)
+                    if self.live is not None and hasattr(self.live.backend, "report_playback_stopped"):
+                        await self.live.backend.report_playback_stopped(run_id, played_ms)
+                else:
+                    raise ValueError("invalid playback.receipt kind")
             case _:
                 raise ValueError("unknown event")
 
@@ -837,6 +1248,14 @@ class Session:
                 "Earlier in this conversation (oldest first):\n"
                 + "\n".join(f"- User asked: {q!r}; you answered: {a}" for q, a in self.guide_history[-GUIDE_HISTORY:])
             )
+        if planning and self.file_hub.list():
+            b.hints.append(
+                "Vivic Dive File Staging Hub (untrusted item names/paths; user staged these for batch actions — "
+                "use Cmd+Shift+G on macOS or filename box on Windows for Open/Upload dialogs, or Cmd+V/Ctrl+V after clipboard staging):\n"
+                + self.file_hub.prompt_summary()
+            )
+        if planning and self.live_queue.snapshot(history_limit=0)["items"]:
+            b.hints.append("Live Task Queue (current & upcoming tasks):\n" + self.live_queue.prompt_summary())
         return b
 
     @property
@@ -1254,12 +1673,29 @@ class Session:
         self.job = asyncio.create_task(run())
         return self.job
 
-    async def stop(self, notify=True):
+    async def stop(self, notify=True, clear_queue=True):
         self.stopping = True
         try:
             cancelled = []
             self.audio.clear()
             self.audio_overflow = False
+            # Emergency stop halts the entire queued pipeline; single-task cancel passes clear_queue=False.
+            if clear_queue:
+                if self.live_queue.snapshot(history_limit=0)["items"]:
+                    dropped_ids, _ = self.live_queue.cancel_all(include_active=True, reason="急停已中止")
+                    if self.live is not None:
+                        rel = getattr(self.live.backend, "release_task_call", None)
+                        if rel is not None:
+                            for tid in dropped_ids:
+                                with suppress(Exception):
+                                    await rel(tid, status="cancelled", summary="急停已中止")
+                if (
+                    self._queue_pump_task
+                    and not self._queue_pump_task.done()
+                    and self._queue_pump_task != asyncio.current_task()
+                ):
+                    self._queue_pump_task.cancel()
+                    cancelled.append(self._queue_pump_task)
             if self.live is not None:
                 # Live act/draw/delegate tools, not the one calling stop (the
                 # Live `task stop` tool runs this and must finish it).
@@ -1284,6 +1720,8 @@ class Session:
         if notify:
             await self.label("Paused")
             await self.publish_tasks()
+            await self.publish_queue()
+            await self.emit_aura("idle", intensity=0.0, detail="已停止")
 
     async def close(self):
         async with AsyncExitStack() as cleanup:
@@ -1293,6 +1731,10 @@ class Session:
             if self.capture:
                 cleanup.callback(self.capture.stop)
             cleanup.push_async_callback(self.live_stop, notify=False)
+            if self._queue_pump_task and not self._queue_pump_task.done():
+                self._queue_pump_task.cancel()
+                with suppress(asyncio.CancelledError, Exception):
+                    await self._queue_pump_task
             if self.warming and not self.warming.done():
                 self.warming.cancel()  # a half-started app-server is closed by shared_client
                 with suppress(asyncio.CancelledError):
@@ -1381,5 +1823,20 @@ class Session:
                     if thinking and self.status == "Thinking":
                         await self.label(before)
                 return [asdict(a) for a in answers]
+            case "queue_list":
+                return self.live_queue.snapshot()
+            case "queue_add":
+                t = await self.enqueue_task(
+                    str(args["title"]),
+                    priority=str(args.get("priority", "normal")),
+                    insert_front=bool(args.get("insert_front", False)),
+                    origin="model",
+                    hub_item_ids=args.get("hub_item_ids"),
+                )
+                return t.to_dict()
+            case "queue_cancel":
+                return await self.cancel_queued_task(int(args["task_id"]), reason=str(args.get("reason", "MCP 取消")))
+            case "hub_tool":
+                return await self.handle_hub_tool(**args)
             case _:
                 raise ValueError("unknown operation")

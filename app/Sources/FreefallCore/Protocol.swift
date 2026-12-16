@@ -25,6 +25,12 @@ public enum EventType {
     public static let answerInsert = "answer.insert"
     /// The user cleared, dismissed or paused drawings, or one moved (docs/draw.md).
     public static let drawEvent = "draw.event"
+    public static let queueAdd = "queue.add"
+    public static let queueCancel = "queue.cancel"
+    public static let queuePromote = "queue.promote"
+    public static let queueReorder = "queue.reorder"
+    public static let hubSync = "hub.sync"
+    public static let playbackReceipt = "playback.receipt"
     // brain -> client
     public static let liveState = "live.state"
     public static let liveTranscript = "live.transcript"
@@ -41,6 +47,11 @@ public enum EventType {
     public static let taskUpdated = "task.updated"
     public static let clockReport = "clock.report"
     public static let error = "error"
+    public static let queueUpdated = "queue.updated"
+    public static let hubUpdated = "hub.updated"
+    public static let hubAction = "hub.action"
+    public static let auraState = "aura.state"
+    public static let liveCard = "live.card"
 }
 
 /// `{"type", "id", "session", "ts", "data"}`.
@@ -139,8 +150,9 @@ public struct SessionCreate: Codable, Equatable, Sendable {
 /// Live backends the app may start. Untested ones (the Qwen Omni stub) and
 /// the offline fake stay reachable from `freefall-client` for development only.
 public enum LiveProviders {
-    public static let appDefault = "gemini-live:gemini-4-live"
-    public static let appVendors: Set<String> = ["gemini-live", "gemini", "openai-realtime", "realtime", "openai"]
+    public static let vivicDefault = "vivic:duplex-live-1"
+    public static let appDefault = "vivic:duplex-live-1"
+    public static let appVendors: Set<String> = ["vivic", "vivic-live", "duplex-live", "gemini-live", "gemini", "openai-realtime", "realtime", "openai"]
 
     /// `spec` when the app may use it, else the default.
     public static func forApp(_ spec: String?) -> String {
@@ -239,6 +251,8 @@ public struct LiveActivity: Codable, Equatable, Sendable {
     public var who: String  // user | agent
     public var active: Bool
     public var interrupted: Bool?
+    public var run_id: String?
+    public var epoch: Int?
 }
 
 public struct AXQuery: Codable, Equatable, Sendable {
@@ -545,10 +559,12 @@ public struct CommandsEvent: Codable, Equatable, Sendable {
     public var cmds: [WireCommand]
     public var turn: String?
     public var frame_seq: UInt32?
-    public init(cmds: [WireCommand], turn: String? = nil, frameSeq: UInt32? = nil) {
+    public var epoch: Int?
+    public init(cmds: [WireCommand], turn: String? = nil, frameSeq: UInt32? = nil, epoch: Int? = nil) {
         self.cmds = cmds
         self.turn = turn
         self.frame_seq = frameSeq
+        self.epoch = epoch
     }
 }
 
@@ -679,14 +695,161 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Vivic Dive Orchestrator, Queue, File Hub & Aura payloads
+
+public struct QueueAdd: Codable, Equatable, Sendable {
+    public var title: String?
+    public var batch: [String]?
+    public var priority: String?
+    public var insert_front: Bool?
+    public var hub_item_ids: [String]?
+
+    public init(title: String? = nil, batch: [String]? = nil, priority: String? = nil,
+                insertFront: Bool? = nil, hubItemIDs: [String]? = nil) {
+        self.title = title
+        self.batch = batch
+        self.priority = priority
+        self.insert_front = insertFront
+        self.hub_item_ids = hubItemIDs
+    }
+}
+
+public struct QueueCancel: Codable, Equatable, Sendable {
+    public var task_id: Int?
+    public var all: Bool?
+    public var include_active: Bool?
+    public var reason: String?
+
+    public init(taskID: Int? = nil, all: Bool? = nil, includeActive: Bool? = nil, reason: String? = nil) {
+        self.task_id = taskID
+        self.all = all
+        self.include_active = includeActive
+        self.reason = reason
+    }
+}
+
+public struct QueuePromote: Codable, Equatable, Sendable {
+    public var task_id: Int
+    public init(taskID: Int) { self.task_id = taskID }
+}
+
+public struct QueueReorder: Codable, Equatable, Sendable {
+    public var task_ids: [Int]
+    public init(taskIDs: [Int]) { self.task_ids = taskIDs }
+}
+
+public struct HubSync: Codable, Equatable, Sendable {
+    public var action: String  // stage | remove | clear | list
+    public var items: [[String: JSONValue]]?
+    public var item_ids: [String]?
+    public var group: String?
+
+    public init(action: String, items: [[String: JSONValue]]? = nil, itemIDs: [String]? = nil, group: String? = nil) {
+        self.action = action
+        self.items = items
+        self.item_ids = itemIDs
+        self.group = group
+    }
+}
+
+public struct PlaybackReceipt: Codable, Equatable, Sendable {
+    public var kind: String  // chunk | completed | stopped
+    public var run_id: String
+    public var chunk_id: String?
+    public var played_ms: Double?
+
+    public init(kind: String, runID: String, chunkID: String? = nil, playedMs: Double? = nil) {
+        self.kind = kind
+        self.run_id = runID
+        self.chunk_id = chunkID
+        self.played_ms = playedMs
+    }
+}
+
+public struct QueueUpdated: Codable, Equatable, Sendable {
+    public var seq: Int
+    public var active_id: Int?
+    public var queued_count: Int
+    public var items: [[String: JSONValue]]
+    public var history: [[String: JSONValue]]?
+
+    public init(seq: Int, active_id: Int? = nil, queued_count: Int, items: [[String: JSONValue]], history: [[String: JSONValue]]? = nil) {
+        self.seq = seq
+        self.active_id = active_id
+        self.queued_count = queued_count
+        self.items = items
+        self.history = history
+    }
+}
+
+public struct HubUpdated: Codable, Equatable, Sendable {
+    public var seq: Int
+    public var count: Int
+    public var groups: [String]?
+    public var items: [[String: JSONValue]]
+
+    public init(seq: Int, count: Int, groups: [String]? = nil, items: [[String: JSONValue]]) {
+        self.seq = seq
+        self.count = count
+        self.groups = groups
+        self.items = items
+    }
+}
+
+public struct HubAction: Codable, Equatable, Sendable {
+    public var action: String  // copy_files | copy_text | reveal | pick_dialog
+    public var paths: [String]?
+    public var text: String?
+    public var strip_exif: Bool?
+    public var item_ids: [String]?
+
+    public init(action: String, paths: [String]? = nil, text: String? = nil, strip_exif: Bool? = nil, item_ids: [String]? = nil) {
+        self.action = action
+        self.paths = paths
+        self.text = text
+        self.strip_exif = strip_exif
+        self.item_ids = item_ids
+    }
+}
+
+public struct AuraStateEvent: Codable, Equatable, Sendable {
+    public var phase: String  // idle | listening | thinking | acting | speaking | waiting | interrupted | error
+    public var intensity: Double?
+    public var focus: [Double]?
+    public var epoch: Int?
+    public var detail: String?
+
+    public init(phase: String, intensity: Double? = nil, focus: [Double]? = nil, epoch: Int? = nil, detail: String? = nil) {
+        self.phase = phase
+        self.intensity = intensity
+        self.focus = focus
+        self.epoch = epoch
+        self.detail = detail
+    }
+}
+
+public struct LiveCardEvent: Codable, Equatable, Sendable {
+    public var card_id: String?
+    public var title: String
+    public var icon: String?
+    public var blocks: [[String: JSONValue]]
+
+    public init(card_id: String? = nil, title: String, icon: String? = nil, blocks: [[String: JSONValue]] = []) {
+        self.card_id = card_id
+        self.title = title
+        self.icon = icon
+        self.blocks = blocks
+    }
+}
+
 public enum Freefall {
-    public static let version = "0.2.0"
-    public static let clientName = "Freefall.app/0.2"
-    /// Value put in kCGEventSourceUserData on every event Freefall posts, so the
+    public static let version = "0.3.0"
+    public static let clientName = "VivicDive.app/0.3"
+    /// Value put in kCGEventSourceUserData on every event Vivic Dive posts, so the
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
-    public static let capabilities = ["ax.query", "ax.elements", "live", "voice.out"]
+    public static let capabilities = ["ax.query", "ax.elements", "live", "voice.out", "aura", "hub", "queue"]
     /// Instant commands that need no model or key (src/freefall/instant.py).
-    public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
+    public static let instantExamples = ["打开微信", "往下滑半页", "下一个标签页", "scroll down", "zoom in"]
 }

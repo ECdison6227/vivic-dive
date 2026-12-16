@@ -95,6 +95,8 @@ def _key_vendor(spec: str) -> str | None:
         "openai-responses": "openai",
         "openai-realtime": "openai",
         "realtime": "openai",
+        "vivic-live": "vivic",
+        "duplex-live": "vivic",
         "qwen": "dashscope",
         "qwen-omni": "dashscope",
     }.get(vendor, vendor)
@@ -273,6 +275,8 @@ KEY_ENV_FOR = {
     "gemini": "GEMINI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
+    "dashscope": "DASHSCOPE_API_KEY",
+    "vivic": "VIVIC_VOICE_KEY",
     "vercel": "AI_GATEWAY_API_KEY",
 }
 
@@ -286,6 +290,7 @@ APP_PROVIDERS = {
     "anthropic": "anthropic",
     "gemini": "gemini",
     "deepseek": "deepseek",
+    "dashscope": "dashscope",
     "vercel": "vercel",
     "vercel ai gateway": "vercel",
     "local": "ollama",
@@ -621,6 +626,8 @@ def cmd_doctor(args) -> int:
         print(f"\nDisplays: error {exc}")
     print("\nProvider keys (env var names only, values never printed):")
     for vendor in (
+        "vivic",
+        "dashscope",
         "openai",
         "anthropic",
         "gemini",
@@ -1338,6 +1345,24 @@ def build_parser() -> argparse.ArgumentParser:
     nr.add_argument("app")
     nsub.add_parser("clear", help="forget all notes for all apps")
     notes.set_defaults(func=cmd_notes)
+
+    win = sub.add_parser(
+        "win-client",
+        help="run the Vivic Dive Windows desktop client (screen-edge glow, task queue, file hub, Vivic Live)",
+    )
+    win.add_argument("--brain", default="ws://127.0.0.1:8765/v1/session", help="Brain WebSocket URL")
+    win.add_argument("--mode", default="dry-run", choices=["dry-run", "guide", "drive"])
+    win.add_argument(
+        "--drive-consent",
+        action="store_true",
+        help="Explicitly authorize real mouse/keyboard input (required for --mode drive)",
+    )
+    win.add_argument("--live-provider", default="vivic:duplex-live-1", help="Full-duplex voice model spec")
+    win.add_argument("--no-live", action="store_true", help="Connect without auto-starting live voice")
+    win.add_argument("--no-ui", action="store_true", help="Headless mode (no Tkinter glow/dock windows)")
+    win.add_argument("--aura", default="standard", choices=["off", "subtle", "standard", "vivid"])
+    win.add_argument("--fps", type=float, default=2.0, help="Screen capture FPS")
+    win.set_defaults(func=cmd_win_client)
     return p
 
 
@@ -1638,6 +1663,26 @@ def cmd_mcp(args):
     from .mcp import run
 
     run(args.http)
+
+
+def cmd_win_client(args):
+    from .win_client import WinSessionClient
+
+    client = WinSessionClient(
+        brain_url=args.brain,
+        mode=args.mode,
+        drive_consent=bool(args.drive_consent),
+        live_provider=args.live_provider,
+        enable_live=not args.no_live,
+        enable_ui=not args.no_ui,
+        aura_setting=args.aura,
+        fps=args.fps,
+    )
+    try:
+        asyncio.run(client.run())
+        return 0
+    except KeyboardInterrupt:
+        return 0
 
 
 def main(argv: list[str] | None = None) -> int:

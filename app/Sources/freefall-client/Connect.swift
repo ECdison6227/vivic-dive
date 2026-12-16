@@ -32,6 +32,11 @@ enum Connect {
         cfg.captureEnabled = !args.flags.contains("no-capture")
         if let c = args.options["confirm"] { cfg.autoConfirm = (c == "yes") }
         cfg.flyToTargets = args.flags.contains("overlay")
+        cfg.waitForCursorFlight = args.flags.contains("paced-cursor")
+        if cfg.waitForCursorFlight {
+            cfg.staleMs = 8000
+            Theme.Buddy.speed = .fast
+        }
         if let i = args.options["interrupt-on-input"] { cfg.interruptOnUserInput = (i == "yes") }
         if let t = args.options["pointer-tolerance"] {
             guard let tol = PointerTolerance(rawValue: t) else { fail("--pointer-tolerance takes sensitive, standard or assistive") }
@@ -49,6 +54,7 @@ enum Connect {
         }
         if args.flags.contains("overlay") {
             let o = OverlayController()
+            if args.flags.contains("visible-overlay") { o.setVisibleToCapture(true) }
             o.show()
             overlay = o
         }
@@ -73,7 +79,76 @@ enum Connect {
                 s.startLive(provider: args.options["live-provider"])
             }
         }
-        s.events.liveState = { l in log("live \(l.on ? "on" : "off") \(l.provider ?? "")\(l.fps.map { " fps=\($0)" } ?? "")\(l.error.map { " error=\($0)" } ?? "")") }
+        var voiceStarted = false
+        let voiceOutDir = args.options["voice-out-dir"]
+        let timelineURL = voiceOutDir.map { URL(fileURLWithPath: $0).appendingPathComponent("timeline.jsonl") }
+        let outPCMURL = voiceOutDir.map { URL(fileURLWithPath: $0).appendingPathComponent("vivic_out.pcm") }
+        if let dir = voiceOutDir {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            if let tURL = timelineURL { try? "".write(to: tURL, atomically: true, encoding: .utf8) }
+            if let pURL = outPCMURL { FileManager.default.createFile(atPath: pURL.path, contents: Data()) }
+        }
+        let appendTimeline: (String) -> Void = { line in
+            guard let tURL = timelineURL, let fh = try? FileHandle(forWritingTo: tURL) else { return }
+            defer { try? fh.close() }
+            _ = try? fh.seekToEnd()
+            if let d = (line + "\n").data(using: .utf8) { try? fh.write(contentsOf: d) }
+        }
+        var outOffset = 0
+        s.events.voiceOut = { chunk in
+            let nowS = Date().timeIntervalSince(t0)
+            if let pURL = outPCMURL, let fh = try? FileHandle(forWritingTo: pURL) {
+                defer { try? fh.close() }
+                _ = try? fh.seekToEnd()
+                try? fh.write(contentsOf: chunk)
+            }
+            appendTimeline(String(format: "{\"kind\":\"vivic_out\",\"t\":%.3f,\"offset\":%d,\"bytes\":%d}", nowS, outOffset, chunk.count))
+            outOffset += chunk.count
+        }
+        s.events.liveState = { l in
+            log("live \(l.on ? "on" : "off") \(l.provider ?? "")\(l.fps.map { " fps=\($0)" } ?? "")\(l.error.map { " error=\($0)" } ?? "")")
+            if l.on, !voiceStarted, let path = args.options["voice-file"], let pcm = try? Data(contentsOf: URL(fileURLWithPath: path)) {
+                voiceStarted = true
+                let startDelay = args.options["voice-delay"].flatMap(Double.init) ?? 1.0
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + startDelay) {
+                    let startS = Date().timeIntervalSince(t0)
+                    appendTimeline(String(format: "{\"kind\":\"user_in\",\"t\":%.3f,\"path\":\"%@\"}", startS, path))
+                    log(String(format: "voice-file streaming started at %.2fs (%d bytes, 24kHz)", startS, pcm.count))
+                    let chunkBytes = 960  // 20 ms mono 24 kHz PCM16 (Freefall protocol native rate)
+                    var seq: UInt32 = 1
+                    var off = 0
+                    while off < pcm.count {
+                        let end = min(off + chunkBytes, pcm.count)
+                        let slice = pcm.subdata(in: off..<end)
+                        let rms: Double = slice.withUnsafeBytes { raw in
+                            let samples = raw.bindMemory(to: Int16.self)
+                            guard !samples.isEmpty else { return 0 }
+                            var sum: Double = 0
+                            for sample in samples { let v = Double(sample) / 32768.0; sum += v * v }
+                            return min(1.0, sqrt(sum / Double(samples.count)) * 5.0)
+                        }
+                        DispatchQueue.main.async {
+                            s.sendAudio(slice, seq: seq)
+                            overlay?.model.setMicLevel(rms)
+                            overlay?.model.setAura(phase: .listening, intensity: 0.55 + 0.35 * rms, holdSeconds: 0.4)
+                        }
+                        seq += 1
+                        off = end
+                        Thread.sleep(forTimeInterval: 0.019)
+                    }
+                    // Keep streaming live microphone silence so Vivic Live's VAD & turn engine run continuously
+                    let silence = Data(count: chunkBytes)
+                    for _ in 0..<1200 {
+                        DispatchQueue.main.async {
+                            s.sendAudio(silence, seq: seq)
+                            overlay?.model.setMicLevel(0.03)
+                        }
+                        seq += 1
+                        Thread.sleep(forTimeInterval: 0.020)
+                    }
+                }
+            }
+        }
         s.events.liveTranscript = { t in if t.final == true { log("\(t.role): \"\(t.text)\"") } }
         s.events.axQuery = { _, n, ms in log(String(format: "ax.query -> %d elements in %.0f ms", n, ms)) }
         s.events.disconnected = { why in log("disconnected: \(why)"); exit(why.contains("1000") ? 0 : 3) }

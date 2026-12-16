@@ -85,6 +85,20 @@ struct SettingsView: View {
                 }
                 Toggle("Show the buddy", isOn: $state.showBuddy)
                 Toggle("Follow my cursor when idle", isOn: $state.followCursor)
+                Toggle("启用屏幕右侧文件中转站（拖文件自动弹出）", isOn: $state.hubEnabled)
+            }
+            Section(header: FormHeader("屏幕四周流光效")) {
+                Picker("光效强度", selection: $state.auraIntensity) {
+                    ForEach(AuraIntensity.allCases, id: \.self) { level in
+                        Text(level.label).tag(level)
+                    }
+                }
+                .pickerStyle(.segmented)
+                LabeledContent("状态演示") {
+                    Button("预览光效") { state.previewScreenAura() }
+                }
+                Text("在聆听、思考、操作与语音回复时沿屏幕边缘呈现克制的流光提示，自动排除在录屏之外，且支持无障碍减弱动态效果。")
+                    .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Drawing on screen")) {
                 Toggle(isOn: $state.drawingOn) {
@@ -345,6 +359,15 @@ struct SettingsView: View {
 
     var voice: some View {
         Form {
+            Section(header: FormHeader("全双工实时语音引擎")) {
+                Picker("Live 语音引擎", selection: $state.liveProvider) {
+                    Text("Vivic Live 全双工（推荐 · 默认）").tag("vivic:duplex-live-1")
+                    Text("Gemini 4 Live").tag("gemini-live:gemini-4-live")
+                    Text("OpenAI Realtime 2.1").tag("openai-realtime:gpt-realtime-2.1")
+                }
+                Text("Vivic Live 支持全双工随时插嘴打断、附和词防误触、6 种中文音色与实时任务编排；密钥在「Models → API keys」中填写 VIVIC_VOICE_KEY。")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
             Section(header: FormHeader("Voice")) {
                 Picker("Microphone", selection: Binding(get: { state.companion.microphoneUID ?? "" },
                                                         set: { state.companion.microphoneUID = $0.isEmpty ? nil : $0 })) {

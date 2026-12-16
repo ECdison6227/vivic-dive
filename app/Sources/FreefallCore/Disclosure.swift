@@ -8,6 +8,7 @@ public enum Disclosure {
     /// nothing leaves the Mac (a local model, the scripted Demo).
     public static func company(vendor: String) -> String? {
         switch vendor.lowercased() {
+        case "vivic", "vivic-live", "duplex-live": return "Vivic Live"
         case "openrouter": return "OpenRouter"
         case "openai", "openai-realtime", "realtime": return "OpenAI"
         case "chatgpt", "codex": return "OpenAI"  // ChatGPT plan: screenshots go to OpenAI through the Codex CLI

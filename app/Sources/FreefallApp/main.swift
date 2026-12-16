@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var openHotkey: Hotkey?
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
     var commandPanel: NSPanel?
+    var taskQueuePanel: TaskQueuePanelController?
+    var fileHubPanel: FileStagingHubController?
     private var indicatorObserver: AnyCancellable?
     /// Built-in updates (design: src/freefall/update.py): nothing is asked until the user clicks
     /// "Check for Updates…" or turns on the daily check.
@@ -45,7 +47,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateItem.action = #selector(UpdateController.menuAction)
         appMenu.addItem(updateItem)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Freefall", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "实时任务队列", action: #selector(toggleTaskQueue), keyEquivalent: "t")
+        appMenu.addItem(withTitle: "文件中转站", action: #selector(toggleFileHub), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Vivic Dive", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
         let editItem = NSMenuItem()
@@ -87,7 +92,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         state.overlay.model.visible = state.showBuddy
         state.overlay.model.followPointer = state.followCursor
+        state.overlay.model.auraSetting = state.auraIntensity
         state.overlay.show()
+
+        let qPanel = TaskQueuePanelController(state: state)
+        let hPanel = FileStagingHubController(state: state)
+        taskQueuePanel = qPanel
+        fileHubPanel = hPanel
+        state.toggleTaskQueuePanel = { [weak qPanel] in qPanel?.toggle() }
+        state.toggleHubPanel = { [weak self] in
+            self?.state.hubPanelOpenSignal.toggle()
+            self?.fileHubPanel?.setExpanded(self?.state.hubPanelOpenSignal ?? false)
+        }
+        state.hubVisibilityChanged = { [weak hPanel] on in
+            if on { hPanel?.start() } else { hPanel?.stop() }
+        }
+        if state.hubEnabled { hPanel.start() }
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
             .combineLatest(state.$label, state.$listening)
             .sink { [weak self] _ in
@@ -215,6 +235,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.shortcutNote = !taken.isEmpty
             ? "\(taken.joined(separator: " and ")) is already used by another app. Pick another shortcut."
             : (held ? SystemShortcuts.note(talk) : nil)
+    }
+
+    @objc func toggleTaskQueue() {
+        taskQueuePanel?.toggle()
+    }
+
+    @objc func toggleFileHub() {
+        state.hubPanelOpenSignal.toggle()
+        fileHubPanel?.setExpanded(state.hubPanelOpenSignal)
     }
 
     func applicationWillTerminate(_ n: Notification) {

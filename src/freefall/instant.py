@@ -52,7 +52,11 @@ _TASKY = re.compile(
 )
 _ARTICLE = re.compile(r"^(a|an|the|my|some|this|that|new)\b", re.I)
 _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
-_POLITE = re.compile(r"^(?:please\s+|hey\s+freefall[,\s]+|freefall[,\s]+|can you\s+|could you\s+)+", re.I)
+_POLITE = re.compile(
+    r"^(?:please\s+|hey\s+(?:freefall|vivic(?:\s+dive)?)[,\s]+|(?:freefall|vivic(?:\s+dive)?)[,\s]+|can you\s+|could you\s+"
+    r"|请(?:帮我|给我)?|帮我|麻烦(?:帮我)?|小v[，,\s]*|vivic[，,\s]*)+",
+    re.I,
+)
 # For trailing words (also app, folder and key below), match only the last
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
 _PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
@@ -88,8 +92,132 @@ _SHORTCUT_PHRASES = {
         r"|(?:recarga|recargar|actualiza|actualizar)(?:\s+(?:la|esta)\s+p[aá]gina)?"
     ),
     "new_tab": r"(?:open\s+)?(?:a\s+)?new\s+tab|(?:abr[ea]\s+)?(?:una\s+)?nueva\s+pesta[nñ]a",
-    "undo": r"undo(?:\s+(?:that|it|this))?|deshac(?:er|e)(?:\s+eso)?",
+    "undo": r"undo(?:\s+(?:that|it|this))?|deshac(?:er|e)(?:\s+eso)?|撤销(?:上一步)?|撤回",
 }
+_ZH_NUM = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+_ZH_APP_ALIASES = {
+    "微信": "WeChat",
+    "飞书": "Feishu",
+    "访达": "Finder",
+    "浏览器": "Safari",
+    "谷歌浏览器": "Google Chrome",
+    "终端": "Terminal",
+    "备忘录": "Notes",
+    "日历": "Calendar",
+    "设置": "System Settings",
+    "系统设置": "System Settings",
+    "相册": "Photos",
+    "照片": "Photos",
+    "下载": "Downloads",
+    "桌面": "Desktop",
+    "文稿": "Documents",
+    "邮件": "Mail",
+    "钉钉": "DingTalk",
+    "记事本": "Notepad",
+}
+_ZH_TASKY = re.compile(r"(?:然后|再|并且|顺便|并|接着|把|在.*里|给.*发|搜索|查一下|帮我看|，|；|。)")
+
+
+def _match_chinese(s: str, *, last_scroll, now, platform, app) -> Intent | None:
+    """Fast local zero-LLM matcher for everyday Chinese voice commands."""
+    clean = s.strip().rstrip("。！？!?,.，")
+    if not clean:
+        return None
+
+    # Exact browser/global shortcuts
+    zh_shortcuts = {
+        "后退": "back",
+        "返回上一页": "back",
+        "上一页": "back",
+        "前进": "forward",
+        "刷新": "reload",
+        "刷新页面": "reload",
+        "重新加载": "reload",
+        "新建标签": "new_tab",
+        "新建标签页": "new_tab",
+        "新标签页": "new_tab",
+        "页内搜索": "find",
+        "页面查找": "find",
+        "撤销": "undo",
+    }
+    if clean in zh_shortcuts:
+        name = zh_shortcuts[clean]
+        if name in BROWSER_ONLY and not is_browser(app):
+            return None
+        return Intent("press", keys=_shortcut_keys(name, platform))
+
+    if clean in ("下一个标签", "下一个标签页", "切到下一个标签"):
+        return Intent("press", keys=("control", "tab"))
+    if clean in ("上一个标签", "上一个标签页", "切到上一个标签"):
+        return Intent("press", keys=("control", "shift", "tab"))
+    if clean in ("放大", "放大一点", "页面放大"):
+        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
+        return Intent("press", keys=(mod, "="))
+    if clean in ("缩小", "缩小一点", "页面缩小"):
+        mod = "cmd" if resolve_platform(platform) == "macos" else "control"
+        return Intent("press", keys=(mod, "-"))
+    if clean in ("点这里", "点一下", "点击这里", "点击"):
+        return Intent("click")
+    if clean in ("双击", "双击这里"):
+        return Intent("click", count=2)
+    if clean in ("右键", "右击", "右键点击"):
+        return Intent("click", button="right")
+
+    # Scroll & page commands
+    if clean in ("翻下一页", "向下翻页", "往下翻页", "下一页内容", "下一屏"):
+        return Intent("scroll", pages=1.0)
+    if clean in ("翻上一页", "向上翻页", "往上翻页", "上一屏"):
+        return Intent("scroll", pages=-1.0)
+    if clean in ("往下滑半页", "向下滑半页", "往下翻半页", "下半页"):
+        return Intent("scroll", pages=0.5)
+    if clean in ("往上滑半页", "向上滑半页", "往上翻半页", "上半页"):
+        return Intent("scroll", pages=-0.5)
+
+    m_sc = re.fullmatch(
+        r"(?:往|向)(上|下)(?:滑|滚|滚动)(?:一?点|一点点|一下|([一两二三四五六七八九十\d]{1,2})(?:下|次|行))?", clean
+    )
+    if m_sc:
+        sign = 1 if m_sc.group(1) == "下" else -1
+        raw_n = m_sc.group(2)
+        if raw_n:
+            n = _ZH_NUM.get(raw_n) or (int(raw_n) if raw_n.isdigit() else DEFAULT_NOTCHES)
+            n = max(1, min(MAX_NOTCHES, n))
+        elif "一点" in clean:
+            n = 1
+        else:
+            n = DEFAULT_NOTCHES
+        return Intent("scroll", dy=sign * n * NOTCH_PX)
+
+    if clean in ("继续", "继续滑", "再滑一点", "再来一点", "再往下一点"):
+        if last_scroll is not None and now is not None:
+            t, dx, dy = last_scroll
+            if 0 <= now - t <= REPEAT_WINDOW_S and (dx or dy):
+                return Intent("repeat", dx=dx, dy=dy, scale=0.5 if "一点" in clean else 1.0)
+        if clean == "再往下一点":
+            return Intent("scroll", dy=NOTCH_PX)
+        return None
+
+    # Open app / folder / URL
+    m_open = re.fullmatch(r"(?:打开|启动|切到|切换到)\s*(.+)", clean)
+    if m_open and not _ZH_TASKY.search(m_open.group(1)):
+        target = m_open.group(1).strip().strip("「」\"'“”")
+        if target in _ZH_APP_ALIASES:
+            return Intent("open", text=_ZH_APP_ALIASES[target])
+        if link := instant_link(target):
+            return Intent("open", text=link)
+        if target and len(target) <= MAX_OPEN_CHARS and _OPEN_NAME.match(target):
+            return Intent("open", text=target)
+
+    # Quoted type
+    m_type = re.fullmatch(r"(?:输入|打字|键入)\s*[\"“'「]([^\"”'」]+)[\"”'」]", clean)
+    if m_type:
+        body = m_type.group(1)
+        if body and len(body) <= MAX_TYPE_CHARS and "\n" not in body and body.isprintable():
+            return Intent("type", text=body)
+
+    return None
+
+
 _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SHORTCUT_PHRASES.items()) + ")$", re.I)
 # These keys mean something else outside a browser: cmd+r is Run in Xcode and
 # Reply in Mail, cmd+[ outdents in code editors, cmd+t opens the Fonts panel
@@ -218,6 +346,9 @@ def match(
     if not s:
         return None
     low = s.lower()
+    if any("\u4e00" <= ch <= "\u9fff" for ch in s):
+        if zh := _match_chinese(s, last_scroll=last_scroll, now=now, platform=platform, app=app):
+            return zh
     verb, _, rest = s.partition(" ")
     verb = verb.lower()
     rest = rest.strip()

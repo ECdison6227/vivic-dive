@@ -219,7 +219,14 @@ class WireSink(Executor):
             # The brain refuses these first; this holds even if a caller skips it.
             return ExecResult(cmd, error="guide_mode: Guide never acts")
         if cmd.verb == "say":
+            txt = str(cmd.args.get("text") or "").strip()[:160]
+            if txt:
+                s._last_say_outcome = txt
             await s.emit("say", text=cmd.args["text"])
+        elif cmd.verb == "done":
+            txt = str(cmd.args.get("text") or cmd.args.get("summary") or "").strip()[:160]
+            if txt:
+                s._last_done_outcome = txt
         if cmd.verb == "task":
             await s.publish_tasks()
         if s.local:
@@ -260,6 +267,13 @@ class WireSink(Executor):
                 item["ax_only"] = True
         decided = s.clock.now()
         await s.label("Working")
+        if "target" in item and isinstance(item["target"], dict) and hasattr(s, "emit_aura"):
+            await s.emit_aura(
+                "acting",
+                intensity=0.9,
+                focus=(float(item["target"]["x"]), float(item["target"]["y"])),
+                detail=cmd.raw[:36],
+            )
         if self.stopping():
             # A stop or interrupt landed while the label went out: post nothing.
             return ExecResult(cmd, error=STOPPED_BEFORE_SEND)

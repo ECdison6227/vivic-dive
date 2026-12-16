@@ -4,6 +4,8 @@ import Combine
 import FreefallClient
 import FreefallCore
 import Security
+import SwiftUI
+import UniformTypeIdentifiers
 
 /// One executed line and its six clocks (ms), for the popover and History.
 struct Step: Identifiable, Codable, Equatable {
@@ -188,6 +190,38 @@ final class AppState: ObservableObject {
     @Published var cursorSpeed: Theme.Buddy.Speed {
         didSet { defaults.set(cursorSpeed.rawValue, forKey: "cursorSpeed"); Theme.Buddy.speed = cursorSpeed }
     }
+    /// Screen-edge ambient glow intensity (Settings > General).
+    @Published var auraIntensity: AuraIntensity {
+        didSet { defaults.set(auraIntensity.rawValue, forKey: "auraIntensity"); overlay.model.auraSetting = auraIntensity }
+    }
+    /// Huawei SuperHub / Yoink style edge-docking AI file staging hub.
+    @Published var hubEnabled: Bool {
+        didSet { defaults.set(hubEnabled, forKey: "hubEnabled"); hubVisibilityChanged?(hubEnabled) }
+    }
+    var hubVisibilityChanged: ((Bool) -> Void)?
+    var toggleTaskQueuePanel: () -> Void = {}
+    var toggleHubPanel: () -> Void = {}
+    @Published var hubPanelOpenSignal = false
+
+    // Real-time task queue & AI file staging hub state
+    @Published var liveQueueSeq: Int = 0
+    @Published var liveQueueItems: [LiveQueueItem] = []
+    @Published var liveQueueHistory: [LiveQueueItem] = []
+    @Published var hubItems: [StagedHubItem] = []
+    @Published var hubGroups: [String] = []
+    @Published var latestLiveCard: LiveCardEvent?
+
+    var auraPhaseColor: Color {
+        switch overlay.model.auraPhase {
+        case .listening: return Theme.Palette.sky
+        case .thinking: return Color(nsColor: NSColor(hex: 0x3B82F6))
+        case .acting: return Theme.Palette.canopy
+        case .speaking: return Theme.Palette.landed
+        case .waiting, .interrupted: return Theme.Palette.hold
+        case .error: return Theme.Palette.cutaway
+        case .idle: return status == .connected ? Theme.Palette.landed : Theme.Palette.ink3
+        }
+    }
     @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: "onboarded") } }
     /// `screen` (default): the whole display goes to the model. `app`: Private
     /// mode, only `privateApp`'s windows.
@@ -242,9 +276,14 @@ final class AppState: ObservableObject {
     @Published var voiceName: String { didSet { defaults.set(voiceName, forKey: "voiceName"); speechChanged() } }
     @Published var voiceRate: Double { didSet { defaults.set(voiceRate, forKey: "voiceRate"); speechChanged() } }
 
-    /// The Live model's voice plays only with Speak replies on (opt-in, off by
-    /// default) and never in a quiet session.
-    var liveVoice: Bool { voiceOn && !quietSessions }
+    /// Vivic Live full-duplex plays spoken audio by default when Live is on;
+    /// other live providers play when Speak replies is enabled. Never in quietSessions.
+    var liveVoice: Bool {
+        if quietSessions { return false }
+        let vendor = liveProvider.split(separator: ":").first?.lowercased() ?? ""
+        if ["vivic", "vivic-live", "duplex-live"].contains(vendor) { return true }
+        return voiceOn
+    }
 
     var speechSettings: SpeechSettings {
         SpeechSettings(enabled: voiceOn, engine: voiceEngine, voice: voiceName.isEmpty ? nil : voiceName, rate: voiceRate)
@@ -393,6 +432,8 @@ final class AppState: ObservableObject {
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
         drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
         cursorSpeed = Theme.Buddy.Speed(rawValue: d.string(forKey: "cursorSpeed") ?? "") ?? .normal
+        auraIntensity = AuraIntensity(rawValue: d.string(forKey: "auraIntensity") ?? "") ?? .standard
+        hubEnabled = d.object(forKey: "hubEnabled") as? Bool ?? true
         onboarded = d.bool(forKey: "onboarded")
         captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
         privateApp = d.string(forKey: "privateApp") ?? ""
@@ -422,6 +463,7 @@ final class AppState: ObservableObject {
         }
         if talkMoved { talkMovedNote = SystemShortcuts.movedNote() }
         Theme.Buddy.speed = cursorSpeed  // didSet does not run in init
+        overlay.model.auraSetting = auraIntensity
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
     }
@@ -760,7 +802,22 @@ final class AppState: ObservableObject {
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
-        s.events.log = { NSLog("Freefall: %@", $0) }
+        s.events.queueUpdated = { [weak self] q in
+            guard let self else { return }
+            self.liveQueueSeq = q.seq
+            self.liveQueueItems = q.items.compactMap(LiveQueueItem.init(json:))
+            self.liveQueueHistory = (q.history ?? []).compactMap(LiveQueueItem.init(json:))
+            self.syncMarginTasksToOverlay()
+        }
+        s.events.hubUpdated = { [weak self] h in
+            guard let self else { return }
+            self.hubItems = h.items.compactMap(StagedHubItem.init(json:))
+            self.hubGroups = h.groups ?? []
+        }
+        s.events.liveCard = { [weak self] card in
+            self?.latestLiveCard = card
+        }
+        s.events.log = { NSLog("VivicDive: %@", $0) }
         status = .connecting
         session = s
         s.start()
@@ -866,21 +923,39 @@ final class AppState: ObservableObject {
             return
         }
         if listening { stopListening() }
-        mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
-        mic.onChunk = { [weak self] c in
-            guard let self, self.live else { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
-        }
-        mic.deviceID = chosenMicrophone
-        do { try mic.start() } catch {
-            overlay.model.showError("Microphone unavailable")
-            return
+        // Prefer unified DuplexAudioEngine (single AVAudioEngine with VPIO AEC)
+        // whenever a session exists, falling back cleanly to MicStreamer.
+        if let activeSession = session {
+            let engine = activeSession.duplexAudio
+            engine.deviceID = chosenMicrophone
+            engine.onMicLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
+            engine.onMicChunk = { [weak self] c in
+                guard let self, self.live else { return }
+                self.audioSeq &+= 1
+                self.session?.sendAudio(c, seq: self.audioSeq)
+            }
+            do { try engine.start(enableMic: true, enableVPIO: true) } catch {
+                overlay.model.showError("Microphone unavailable")
+                return
+            }
+        } else {
+            mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
+            mic.onChunk = { [weak self] c in
+                guard let self, self.live else { return }
+                self.audioSeq &+= 1
+                self.session?.sendAudio(c, seq: self.audioSeq)
+            }
+            mic.deviceID = chosenMicrophone
+            do { try mic.start() } catch {
+                overlay.model.showError("Microphone unavailable")
+                return
+            }
         }
         live = true
-        liveDetail = "Starting"
+        liveDetail = "正在连接全双工语音…"
         if let session, status == .connected { session.startLive(provider: LiveProviders.forApp(liveProvider)) } else if status != .connecting { connect() }
         overlay.model.set(state: .listening)
+        overlay.model.setAura(phase: .listening, intensity: 0.65)
     }
 
     func endLive(notify: Bool) {
@@ -888,9 +963,197 @@ final class AppState: ObservableObject {
         live = false
         liveDetail = nil
         mic.stop()
+        session?.duplexAudio.stopMic()
         if notify { session?.stopLive() }
         overlay.model.setMicLevel(0)
         overlay.model.set(state: .idle)
+        overlay.model.setAura(phase: .idle, intensity: 0)
+    }
+
+    // MARK: - Vivic Dive Queue, Hub & Aura Actions
+
+    func enqueueTask(_ title: String, urgent: Bool = false, hubItemIDs: [String]? = nil) {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if let s = session, status == .connected, disclosureAccepted {
+            s.sendQueueAdd(title: clean, priority: urgent ? "urgent" : "normal", insertFront: urgent, hubItemIDs: hubItemIDs)
+        } else {
+            ask(clean)
+        }
+    }
+
+    func cancelQueuedTask(_ taskID: Int) {
+        session?.sendQueueCancel(taskID: taskID)
+    }
+
+    func cancelAllQueuedTasks(includeActive: Bool = true) {
+        session?.sendQueueCancel(all: true, includeActive: includeActive)
+    }
+
+    func promoteQueuedTask(_ taskID: Int) {
+        session?.sendQueuePromote(taskID: taskID)
+    }
+
+    func syncMarginTasksToOverlay() {
+        var out: [MarginTaskSketch] = []
+        if !liveQueueItems.isEmpty || !liveQueueHistory.isEmpty {
+            if let done = liveQueueHistory.first(where: { $0.status == "done" }) {
+                out.append(done.toMarginSketch())
+            }
+            out.append(contentsOf: liveQueueItems.map { $0.toMarginSketch() })
+            if let cancelled = liveQueueHistory.first(where: { $0.status == "cancelled" }) {
+                out.append(cancelled.toMarginSketch())
+            }
+        } else if let cur = current {
+            let note = cur.steps.last?.text
+            out.append(MarginTaskSketch(id: abs(cur.id.hashValue % 10000), title: cur.title, kind: .active, note: note))
+        }
+        overlay.model.marginTasks = out
+    }
+
+    func previewScreenAura() {
+        let prev = auraIntensity == .off ? AuraIntensity.standard : auraIntensity
+        overlay.model.auraSetting = prev
+        overlay.model.setAura(phase: .listening, intensity: 0.72, holdSeconds: 1.3)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in
+            self?.overlay.model.setAura(phase: .thinking, intensity: 0.85, holdSeconds: 1.4)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.3) { [weak self] in
+            let pt = NSScreen.main.map { CGPoint(x: $0.frame.midX + 180, y: $0.frame.midY - 120) }
+            self?.overlay.model.setAura(phase: .acting, intensity: 0.92, focus: pt, holdSeconds: 1.5)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.7) { [weak self] in
+            guard let self else { return }
+            self.overlay.model.auraSetting = self.auraIntensity
+            if !self.live { self.overlay.model.setAura(phase: .idle, intensity: 0) }
+        }
+    }
+
+    func stageFilesIntoHub(_ urls: [URL], group: String? = nil) {
+        let payloads: [[String: JSONValue]] = urls.map { u in
+            var obj: [String: JSONValue] = ["path": .string(u.path), "title": .string(u.lastPathComponent)]
+            if let g = group, !g.isEmpty { obj["group"] = .string(g) }
+            return obj
+        }
+        guard !payloads.isEmpty else { return }
+        if let s = session, status == .connected {
+            s.sendHubSync(action: "stage", items: payloads)
+        } else {
+            // Immediate optimistic local display even before Brain connects
+            for (idx, u) in urls.enumerated() {
+                let ext = u.pathExtension.lowercased()
+                let isImg = ["png", "jpg", "jpeg", "webp", "heic", "gif"].contains(ext)
+                let size = (try? FileManager.default.attributesOfItem(atPath: u.path)[.size] as? Int) ?? 0
+                let item = StagedHubItem(id: "h\(hubItems.count + idx + 1)", kind: isImg ? "image" : "file",
+                                         title: u.lastPathComponent, group: group ?? "默认", path: u.path, sizeBytes: size)
+                if !hubItems.contains(where: { $0.path == u.path }) { hubItems.insert(item, at: 0) }
+            }
+        }
+    }
+
+    func stageTextIntoHub(_ text: String, title: String? = nil, group: String? = nil) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        var obj: [String: JSONValue] = ["text": .string(clean)]
+        if let title, !title.isEmpty { obj["title"] = .string(title) }
+        if let group, !group.isEmpty { obj["group"] = .string(group) }
+        if let s = session, status == .connected {
+            s.sendHubSync(action: "stage", items: [obj])
+        } else {
+            let item = StagedHubItem(id: "h\(hubItems.count + 1)", kind: clean.hasPrefix("http") ? "url" : "text",
+                                     title: title ?? String(clean.prefix(36)), group: group ?? "默认", textPreview: clean,
+                                     sizeBytes: clean.utf8.count)
+            hubItems.insert(item, at: 0)
+        }
+    }
+
+    func stageClipboardIntoHub() {
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            stageFilesIntoHub(urls)
+            return
+        }
+        if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            stageTextIntoHub(text)
+        }
+    }
+
+    func importDroppedProviders(_ providers: [NSItemProvider], group: String? = nil) {
+        for p in providers {
+            if p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                p.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { [weak self] item, _ in
+                    let url: URL? = {
+                        if let d = item as? Data { return URL(dataRepresentation: d, relativeTo: nil) }
+                        if let u = item as? URL { return u }
+                        if let s = item as? String { return URL(string: s) }
+                        return nil
+                    }()
+                    guard let fileURL = url, fileURL.isFileURL else { return }
+                    DispatchQueue.main.async { self?.stageFilesIntoHub([fileURL], group: group) }
+                }
+            } else if p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] data, _ in
+                    guard let data, !data.isEmpty else { return }
+                    let dir = FileManager.default.homeDirectoryForCurrentUser
+                        .appendingPathComponent(".vivicdive/hub/staged", isDirectory: true)
+                    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                            attributes: [.posixPermissions: 0o700])
+                    let fileURL = dir.appendingPathComponent("drop_\(UUID().uuidString.prefix(8)).png")
+                    if let img = NSImage(data: data),
+                       let tiff = img.tiffRepresentation,
+                       let rep = NSBitmapImageRep(data: tiff),
+                       let png = rep.representation(using: .png, properties: [:]) {
+                        try? png.write(to: fileURL)
+                    } else {
+                        try? data.write(to: fileURL)
+                    }
+                    DispatchQueue.main.async { self?.stageFilesIntoHub([fileURL], group: group) }
+                }
+            } else if p.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+                p.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { [weak self] item, _ in
+                    let urlStr: String? = {
+                        if let u = item as? URL { return u.absoluteString }
+                        if let d = item as? Data { return URL(dataRepresentation: d, relativeTo: nil)?.absoluteString }
+                        if let s = item as? String { return s }
+                        return nil
+                    }()
+                    guard let urlStr, !urlStr.isEmpty else { return }
+                    DispatchQueue.main.async { self?.stageTextIntoHub(urlStr, group: group) }
+                }
+            } else if p.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier) {
+                p.loadItem(forTypeIdentifier: UTType.utf8PlainText.identifier, options: nil) { [weak self] item, _ in
+                    let str: String? = {
+                        if let s = item as? String { return s }
+                        if let d = item as? Data { return String(data: d, encoding: .utf8) }
+                        return nil
+                    }()
+                    guard let text = str else { return }
+                    DispatchQueue.main.async { self?.stageTextIntoHub(text, group: group) }
+                }
+            }
+        }
+    }
+
+    func removeHubItems(_ ids: [String]) {
+        hubItems.removeAll { ids.contains($0.id) }
+        session?.sendHubSync(action: "remove", itemIDs: ids)
+    }
+
+    func clearHub(group: String? = nil) {
+        if let g = group { hubItems.removeAll { $0.group == g } } else { hubItems.removeAll() }
+        session?.sendHubSync(action: "clear", group: group)
+    }
+
+    func copyHubItemsToClipboard(_ items: [StagedHubItem], stripExif: Bool = false) {
+        let paths = items.compactMap(\.path)
+        if !paths.isEmpty {
+            _ = HubActionBridge.perform(HubAction(action: "copy_files", paths: paths, text: nil, strip_exif: stripExif, item_ids: items.map(\.id)))
+            return
+        }
+        let texts = items.compactMap(\.textPreview).joined(separator: "\n")
+        if !texts.isEmpty {
+            _ = HubActionBridge.perform(HubAction(action: "copy_text", paths: nil, text: texts, strip_exif: nil, item_ids: items.map(\.id)))
+        }
     }
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
@@ -1003,6 +1266,7 @@ final class AppState: ObservableObject {
             remember(task: t.title)
         }
         HistoryStore.save(tasks, session: brainSession)
+        syncMarginTasksToOverlay()
         demoProgress(t)
     }
 
@@ -1010,6 +1274,7 @@ final class AppState: ObservableObject {
         var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
         if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
         TaskBook.record(s, session: brainSession, in: &tasks)
+        syncMarginTasksToOverlay()
     }
 
     func clock(_ c: ClockReport) {

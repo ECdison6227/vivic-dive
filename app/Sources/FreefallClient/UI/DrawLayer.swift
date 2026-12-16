@@ -105,7 +105,7 @@ enum DrawMetrics {
 extension DrawItem {
     var color: Color {
         if let c = DrawColor.rgba(spec.color) { return Color(.sRGB, red: c.r, green: c.g, blue: c.b, opacity: c.a) }
-        return Theme.Palette.canopy
+        return VivicBrandStyle.violet
     }
 
     var lineWidth: CGFloat {
@@ -125,16 +125,18 @@ extension DrawItem {
         case .box, .highlight:
             return Path(roundedRect: p.rect, cornerRadius: min(8, min(p.rect.width, p.rect.height) / 3))
         case .circle, .ellipse:
-            // Start at the top so the pen draws it the way a hand would.
+            // Organic hand-drawn double-overlap pen loop starting at top so the Vivic cursor visibly sketches it
             var path = Path()
             let c = CGPoint(x: p.rect.midX, y: p.rect.midY), rx = p.rect.width / 2, ry = p.rect.height / 2
-            let n = 72
+            let n = 84
+            let seed = Double(abs(id.hashValue % 100)) * 0.13
             for i in 0...n {
-                let a = CGFloat(-Double.pi / 2 + 2 * Double.pi * Double(i) / Double(n))
-                let q = CGPoint(x: c.x + rx * cos(a), y: c.y + ry * sin(a))
+                let frac = Double(i) / Double(n)
+                let a = -Double.pi / 2 + 2.08 * Double.pi * frac
+                let wobble = 1.0 + 0.032 * sin(a * 3.0 + seed) + 0.018 * cos(a * 5.0 - seed)
+                let q = CGPoint(x: c.x + rx * CGFloat(cos(a) * wobble), y: c.y + ry * CGFloat(sin(a) * wobble))
                 if i == 0 { path.move(to: q) } else { path.addLine(to: q) }
             }
-            path.closeSubpath()
             return path
         case .line:
             guard let a = p.points.first, let b = p.points.last else { return nil }
@@ -243,12 +245,8 @@ enum DrawRenderer {
                 c.stroke(path, with: .color(color.opacity(0.38)), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
                 break
             }
-            // Soft glow, a dark halo for light backgrounds, then the ink.
-            c.drawLayer { l in
-                l.addFilter(.blur(radius: 5))
-                l.stroke(path, with: .color(color.opacity(0.55)), style: StrokeStyle(lineWidth: w + 5, lineCap: .round, lineJoin: .round))
-            }
-            c.stroke(path, with: .color(.black.opacity(0.28)), style: StrokeStyle(lineWidth: w + 2.5, lineCap: .round, lineJoin: .round))
+            // Clean tactile ink stroke (no cheap neon blur): crisp contrast halo + organic ink
+            c.stroke(path, with: .color(.white.opacity(0.65)), style: StrokeStyle(lineWidth: w + 2.2, lineCap: .round, lineJoin: .round))
             c.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
             if (item.spec.shape == .box || item.spec.shape == .highlight), k >= 1 {
                 c.fill(full, with: .color(color.opacity(0.08)))
@@ -310,13 +308,16 @@ enum DrawRenderer {
                at: CGPoint(x: p.x + DrawMetrics.markSpan, y: p.y), anchor: .leading)
     }
 
-    /// The Freefall mark: a small disc with an "F", the same on every drawn word.
+    /// Tiny Vivic Cloud mark replacing the generic "F" disc on drawn callouts.
     static func mark(at p: CGPoint, disc: Color, ink: Color, in c: inout GraphicsContext) {
-        let d = DrawMetrics.mark
-        let r = CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)
-        c.fill(Path(ellipseIn: r), with: .color(disc))
-        let f = c.resolve(Text("F").font(.system(size: 9.5, weight: .heavy, design: .rounded)).foregroundColor(ink))
-        c.draw(f, at: p)
+        let r = CGRect(x: p.x - 8, y: p.y - 6.2, width: 16, height: 12.4)
+        let cloud = VivicCloudShape().path(in: r)
+        c.fill(cloud, with: .linearGradient(
+            Gradient(colors: [VivicBrandStyle.mint, VivicBrandStyle.sky, VivicBrandStyle.orchid, VivicBrandStyle.violet]),
+            startPoint: CGPoint(x: r.minX, y: r.maxY),
+            endPoint: CGPoint(x: r.maxX, y: r.minY)
+        ))
+        c.stroke(cloud, with: .color(.white.opacity(0.9)), lineWidth: 0.9)
     }
 
     static func badge(_ item: DrawItem, in c: inout GraphicsContext, progress k: Double, reduce: Bool, bounds: CGRect? = nil) {
@@ -400,35 +401,56 @@ struct CardButton: View {
     }
 }
 
-/// A short glass note (`card`), headed "Freefall" like the answer card so it
-/// never passes for a system alert or another app's.
+/// Ephemeral Vivic Desktop Sticky Note (`card`): warm tactile paper note with tiny Vivic Cloud mark
+/// and handwritten/clean typography — appears only when Vivic jots something down for you.
 struct NoteCard: View {
     let text: String
     let icon: String?
     let accent: Color
+    @Environment(\.colorScheme) private var scheme
+
+    private var paperFill: Color {
+        scheme == .dark ? Color(red: 0.13, green: 0.14, blue: 0.18, opacity: 0.96) : Color(red: 1.0, green: 0.99, blue: 0.95, opacity: 0.97)
+    }
+
+    private var paperBorder: Color {
+        scheme == .dark ? Color.white.opacity(0.12) : Color(red: 0.86, green: 0.82, blue: 0.72, opacity: 0.72)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Image(systemName: icon ?? "text.bubble.fill").foregroundStyle(accent).font(.system(size: 11, weight: .semibold))
-                Text("Freefall").font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                VivicCloudShape()
+                    .fill(VivicBrandStyle.primaryGradient)
+                    .frame(width: 16, height: 12.5)
+                Text("Vivic 便签")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.Palette.ink3)
             }
             .frame(height: DrawMetrics.cardHeader - 4)
-            Text(text).font(Font(DrawMetrics.cardFont)).foregroundStyle(Theme.Palette.ink)
+            Text(text)
+                .font(SketchFont.hand(size: 16.5))
+                .foregroundStyle(Theme.Palette.ink)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Freefall note: \(text)")
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 2).fill(accent).frame(width: 3).padding(.vertical, 8).padding(.leading, 4)
-        }
-        .floatingSurface(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .accessibilityLabel("Vivic 便签: \(text)")
+        .padding(.horizontal, 15)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(paperFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(paperBorder, lineWidth: 0.8)
+        )
+        .shadow(color: Color.black.opacity(scheme == .dark ? 0.42 : 0.14), radius: 14, y: 6)
+        .rotationEffect(.degrees(-0.8))
     }
 }
 
-/// The written answer: headings, steps, lists and code; scrolls when long;
-/// Copy and close at the top. A click on the card dismisses it.
+/// The written answer card (`answer`), branded cleanly as Vivic with copy + dismiss.
 struct AnswerCard: View {
     let text: String
     let icon: String?
@@ -439,11 +461,12 @@ struct AnswerCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: icon ?? "text.bubble.fill").foregroundStyle(accent).font(.system(size: 12, weight: .semibold))
-                Text("Freefall").font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
+                VivicCloudShape()
+                    .fill(VivicBrandStyle.primaryGradient)
+                    .frame(width: 17, height: 13.5)
+                Text("Vivic").font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
                 Spacer()
-                // Plain SwiftUI taps (no AppKit buttons): the same in the panel and in offscreen renders.
-                CardButton(title: copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc", help: "Copy the answer") {
+                CardButton(title: copied ? "已复制" : "复制", symbol: copied ? "checkmark" : "doc.on.doc", help: "Copy the answer") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(AnswerBlock.plain(text), forType: .string)
                     copied = true

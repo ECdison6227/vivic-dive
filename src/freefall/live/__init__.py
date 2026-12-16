@@ -26,8 +26,11 @@ __all__ = [
     "DEFAULT_LIVE",
 ]
 
-DEFAULT_LIVE = "gemini-live:gemini-4-live"
+DEFAULT_LIVE = "vivic:duplex-live-1"
 LIVE_VENDORS = {
+    "vivic": "vivic",
+    "vivic-live": "vivic",
+    "duplex-live": "vivic",
     "gemini-live": "gemini",
     "gemini": "gemini",
     "openai-realtime": "openai",

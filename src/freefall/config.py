@@ -33,6 +33,7 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "deepgram": ["DEEPGRAM_API_KEY"],
     "typesafe": ["TYPESAFE_API_KEY"],
     "dashscope": ["DASHSCOPE_API_KEY"],
+    "vivic": ["VIVIC_VOICE_KEY", "VIVIC_LIVE_API_KEY", "FREEFALL_VIVIC_KEY"],
     # Bearer key of a dexter-server started with DEXTER_SERVER_KEY (optional).
     "dexter": ["FREEFALL_DEXTER_KEY"],
 }
@@ -48,6 +49,8 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     "lmstudio": "http://localhost:1234/v1",
     "vllm": "http://localhost:8000/v1",
     "openai-compatible": "http://localhost:8000/v1",
+    "dashscope": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "vivic": "https://edsionc.top/duplex/v1/realtime",
     # Local Whisper server for speech-to-text (README: Voice that stays on your Mac). Loopback only:
     # audio/stt.py refuses any other host.
     "whisper-local": "http://127.0.0.1:8178/v1",
@@ -151,10 +154,10 @@ def check_base_url(vendor: str, url: str) -> None:
         raise ValueError(f"base URL for {vendor!r} is not a valid URL") from None
     if parts.username is not None or parts.password is not None or "@" in parts.netloc:
         raise ValueError(f"base URL for {vendor!r} must not contain credentials")
-    if parts.scheme not in ("http", "https") or not host:
-        raise ValueError(f"base URL for {vendor!r} must be an http:// or https:// URL")
+    if parts.scheme not in ("http", "https", "ws", "wss") or not host:
+        raise ValueError(f"base URL for {vendor!r} must be an http(s):// or ws(s):// URL")
     cleartext_ok = os.environ.get("FREEFALL_ALLOW_CLEARTEXT_BASE_URL") == "1"
-    if parts.scheme == "http" and not _is_loopback(host) and not cleartext_ok:
+    if parts.scheme in ("http", "ws") and not _is_loopback(host) and not cleartext_ok:
         raise ValueError(
             f"base URL for {vendor!r} uses cleartext http:// to {host!r}, which would send keys and screenshots "
             "unencrypted; use https://, an SSH tunnel to a local port, or set FREEFALL_ALLOW_CLEARTEXT_BASE_URL=1"
@@ -232,7 +235,7 @@ class Config:
     partial_every_s: float = 1.0
 
     # live mode (README: Live mode)
-    live_provider: str = "gemini-live:gemini-4-live"
+    live_provider: str = "vivic:duplex-live-1"
     grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
     live_silence_ms: int = 300  # end-of-speech silence before the live model answers
 

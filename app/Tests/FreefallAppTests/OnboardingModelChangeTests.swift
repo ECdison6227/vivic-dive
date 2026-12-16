@@ -65,14 +65,23 @@ import Testing
     #expect(AppState(store: store).voiceOn)
 }
 
-/// The Live model's voice follows Speak replies: off by default, on only for
-/// someone who turned spoken replies on, and never in a quiet session.
+/// Vivic Live full-duplex speaks by default unless quietSessions is enabled;
+/// other Live providers stay opt-in following Speak replies.
 @MainActor
 @Test func liveVoiceIsOptInLikeSpokenReplies() {
     let suite = "ai.freefall.app.live-voice-default-tests"
     guard let store = UserDefaults(suiteName: suite) else { return }
     store.removePersistentDomain(forName: suite)
     defer { store.removePersistentDomain(forName: suite) }
+    // Default Vivic Live full-duplex voice is enabled unless quietSessions is on.
+    let vivic = AppState(store: store)
+    #expect(vivic.liveVoice)
+    vivic.quietSessions = true
+    #expect(!vivic.liveVoice)
+
+    // Non-Vivic live providers follow voiceOn opt-in.
+    store.removePersistentDomain(forName: suite)
+    store.set("gemini-live:gemini-4-live", forKey: "liveProvider")
     #expect(!AppState(store: store).liveVoice)
     store.set(true, forKey: "voiceOn")
     let on = AppState(store: store)

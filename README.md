@@ -1,61 +1,57 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/freefall-logo-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/freefall-logo-light.png">
-    <img src="assets/freefall-logo-light.png" alt="Freefall" width="320">
-  </picture>
-</h1>
+<h1 align="center">Vivic Dive</h1>
 
 <p align="center">
-  <a href="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml"><img src="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <b>全双工实时语音电脑操控助手 · 基于开源 <a href="https://github.com/walidboulanouar/freefall">Freefall</a>（MIT）深度演进，原生接入 <a href="https://github.com/ECdison6227/vivic-live">Vivic Live</a> 全双工语音引擎</b>
+</p>
+
+<p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
+  <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6" alt="Windows 10/11">
+  <a href="https://github.com/ECdison6227/vivic-live"><img src="https://img.shields.io/badge/Voice-Vivic%20Live-4FB6F4" alt="Vivic Live"></a>
 </p>
 
-<p align="center"><b>The #1 open-source alternative to OpenAI Skydive. Talk, it clicks.</b></p>
+### 核心特性
 
-<p align="center">
-  <img src="assets/freefall-hook-talk-small.gif" alt="Freefall in motion: you say what you want, and the Freefall companion flies to the right spot on screen and does it." width="420">
-</p>
+- **Vivic Live 全双工语音引擎**：原生对接 [Vivic Live](https://github.com/ECdison6227/vivic-live) / MOSS-Live `/v1/realtime` 协议 + macOS VPIO 硬件回声消除，支持随时插话打断与播放进度回执；视觉大脑内置阿里云百炼（`dashscope:qwen3-vl-plus`），并兼容 OpenAI、Anthropic、Gemini、OpenRouter、DeepSeek、本地 Ollama 与离线 Demo。
+- **极简桌面视觉与轻柔交互**：顶部专属 Vivic 珠光云朵（空闲隐藏，聆听 / 思考 / 操作 / 说话自然状态切换）、雕塑感 Vivic 渐变 AI 鼠标（仅执行或引导时浮现，热点精准，深浅色桌面均清晰）与 60fps 屏幕四周多状态流光效（自动排除在录屏外、完全鼠标穿透）。
+- **全双工编排与按需小组件**：因果轮次隔离（`CausalLedger`）与可从菜单栏按需展开的任务队列（支持批量排队、插队与单任务取消）；屏幕右边缘磁吸文件中转站（空时自动隐藏，拖入图片或文档后 AI 自动识别并一键批量复制/上传，默认剥离图片 EXIF）；支持语音呼出/收起手写 Vivic 便利贴与 Guide/Draw 逐帧动画手绘笔迹。
+- **macOS 优先 + Windows 跨平台**：macOS 一键构建 `app/build/VivicDive.app`；Windows 10/11 可直接运行 `.\scripts\run_windows.ps1`（默认安全 `dry-run` 模式，传入 `-Mode drive -DriveConsent` 后授权真实键鼠操作；含 Win32 穿透光效、`CF_HDROP` 多文件剪贴板与队列/中转站悬浮窗）。
 
-Freefall is a voice and screen agent for macOS that works with any model: OpenAI, Anthropic, Google Gemini, OpenRouter or a model running on your own machine. It streams your screen and your voice, starts acting while you are still talking, and hands quick judgments to a fast decision model so the big model only plans.
+### 快速上手（Vivic Dive）
 
-## Install
-
-macOS 14 or later. Windows and Linux are in preview: a Windows MSI (not signed yet) and a Linux AppImage are on the [releases page](https://github.com/walidboulanouar/freefall/releases).
-
-<p>
-  <a href="https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-macOS.dmg"><img src="https://img.shields.io/badge/Download-Freefall%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download Freefall for macOS (DMG)"></a>
-</p>
-
-One line in Terminal (checks the SHA-256 before it installs anything, no sudo):
+**macOS 14+**（需安装 Command Line Tools `xcode-select --install` 及 Python 3.11+ 或 [uv](https://docs.astral.sh/uv/)）：
 
 ```bash
-curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh
+git clone https://github.com/ECdison6227/vivic-dive && cd vivic-dive
+make app                        # 自动安装 .venv 大脑依赖并构建 app/build/VivicDive.app
+open app/build/VivicDive.app    # 按 ⇧⌘Space 打字，按住 ⌃Space 说话，连按两下 Esc 急停
 ```
 
-Homebrew:
+应用启动后可在 `Settings > Models` 中选择视觉模型（如 DashScope / OpenAI / Anthropic / Gemini / OpenRouter / DeepSeek / Ollama / Demo）并保存密钥到登录钥匙串；开启 Live 实时语音时默认连接 `vivic:duplex-live-1`（也可切换为 Gemini Live 或 OpenAI Realtime，或通过 `VIVIC_VOICE_URL` 指向自托管 [Vivic Live](https://github.com/ECdison6227/vivic-live) 本地服务）。
+
+**环境变量配置**（详见 `.env.example`）：
 
 ```bash
-brew install --cask walidboulanouar/freefall/freefall
+export VIVIC_VOICE_KEY="your-vivic-live-key"        # Vivic Live 语音密钥（或设 VIVIC_VOICE_URL=ws://127.0.0.1:18790/v1/realtime 连本地自托管服务）
+export DASHSCOPE_API_KEY="your-dashscope-key"       # 阿里云百炼视觉模型密钥（搭配 dashscope:qwen3-vl-plus）
 ```
 
-From source (needs the Command Line Tools, `xcode-select --install`, no Xcode, and Python 3.11+ or [uv](https://docs.astral.sh/uv/)):
+**Windows 10 / 11（PowerShell）**：
 
-```bash
-git clone https://github.com/walidboulanouar/freefall && cd freefall
-make app                      # Python brain in .venv + Freefall.app, one command
-open app/build/Freefall.app
+```powershell
+$env:VIVIC_VOICE_KEY = "your-vivic-live-key"
+$env:DASHSCOPE_API_KEY = "your-dashscope-key"
+.\scripts\run_windows.ps1                           # 默认 dry-run 干跑；如需真实键鼠操控加 -Mode drive -DriveConsent
 ```
 
-**First open of the DMG.** Freefall is not signed with an Apple Developer ID yet, so macOS blocks the first open:
+---
 
-1. Drag Freefall to Applications and open it once. macOS says it cannot check it.
-2. Open System Settings > Privacy & Security and click **Open Anyway** (on macOS 14 you can instead right-click the app and choose **Open**).
+## Architecture & CLI Reference (Upstream Freefall Base)
 
-Once is enough. The one-line installer skips this step: it checks the download against the release's `SHA256SUMS` first and only then clears the quarantine flag on Freefall.app.
+Vivic Dive is built on [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall) (MIT) and stays compatible with its `freefall` / `vivicdive` CLI, safety gate, six-clock telemetry, MCP server, and protocol foundation.
 
-The app starts its own brain. Onboarding asks for three permissions, lets you pick a model and paste its key (saved in your login Keychain), tells you plainly what it will send and to whom (see [What leaves your computer](#what-leaves-your-computer)), then runs a **dry run**: Freefall plans steps on your real screen and shows where it would act, and clicks nothing. No key yet? Pick **Demo**, a scripted model that needs no key and no network.
+The app starts its own brain. Onboarding asks for three permissions, lets you pick a model and paste its key (saved in your login Keychain), tells you plainly what it will send and to whom (see [What leaves your computer](#what-leaves-your-computer)), then runs a **dry run**: it plans steps on your real screen and shows where it would act, and clicks nothing. No key yet? Pick **Demo**, a scripted model that needs no key and no network.
 
 To try the same demo from the command line, run `freefall run --provider fake:demo --decider local --text hi`. If the demo's usual click falls outside the screenshot, it uses the center instead.
 
@@ -439,8 +435,8 @@ While Freefall runs, it streams your screen to the model you pick, like other sc
 
 | Who gets it | What | How often |
 |---|---|---|
-| Your model (OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
-| Live model (Google by default, or OpenAI) | Voice and screen | While Live is on: about 1 frame a second while you talk |
+| Your visual planner model (DashScope / Alibaba Cloud, OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
+| Live voice model (Vivic Live by default when Live is turned on; or Google Gemini Live / OpenAI Realtime) | With **Vivic Live** (hosted or self-hosted via `VIVIC_VOICE_URL`): microphone audio, compact text status (frontmost app, queue titles, staged file titles), tool call outputs, and staged text items when `hub read` is called (no raw screen pixels). With **Gemini Live / OpenAI Realtime**: voice and screen frames (~1 fps while talking). | While Live is on |
 | DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
 | OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
 

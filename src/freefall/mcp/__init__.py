@@ -190,6 +190,56 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
         """Select a supported input mode while idle. Only the app can grant drive consent."""
         return await bridge.call("set_mode", mode=mode)
 
+    @m.tool()
+    async def vivicdive_queue_list() -> dict:
+        """List all active, queued, and recent tasks in the live orchestrator queue."""
+        return await bridge.call("queue_list")
+
+    @m.tool()
+    async def vivicdive_queue_add(
+        title: str,
+        priority: Literal["normal", "urgent"] = "normal",
+        insert_front: bool = False,
+        hub_item_ids: list[str] | None = None,
+    ) -> dict:
+        """Enqueue a desktop task (or insert an urgent task ahead of the queue)."""
+        return await bridge.call(
+            "queue_add",
+            title=title,
+            priority=priority,
+            insert_front=insert_front,
+            hub_item_ids=hub_item_ids,
+        )
+
+    @m.tool()
+    async def vivicdive_queue_cancel(task_id: int, reason: str = "MCP 取消") -> dict:
+        """Cancel a queued or running task by ID in real time."""
+        return await bridge.call("queue_cancel", task_id=task_id, reason=reason)
+
+    @m.tool()
+    async def vivicdive_hub(
+        op: Literal["list", "read", "stage", "copy_to_clipboard", "pick_dialog", "remove", "clear"] = "list",
+        item_id: str = "",
+        item_ids: list[str] | None = None,
+        group: str | None = None,
+        kind: Literal["file", "image", "text", "url"] | None = None,
+        text: str = "",
+        title: str = "",
+        strip_exif: bool = False,
+    ) -> dict:
+        """Interact with Vivic Dive's AI-aware File Staging Hub (Huawei SuperHub / Yoink style)."""
+        return await bridge.call(
+            "hub_tool",
+            op=op,
+            item_id=item_id,
+            item_ids=item_ids,
+            group=group,
+            kind=kind,
+            text=text,
+            title=title,
+            strip_exif=strip_exif,
+        )
+
     return m
 
 

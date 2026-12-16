@@ -53,6 +53,17 @@ import Testing
         "LiveTranscript": { _ = try JSONDecoder().decode(LiveTranscript.self, from: $0) },
         "LiveActivity": { _ = try JSONDecoder().decode(LiveActivity.self, from: $0) },
         "AXQuery": { _ = try JSONDecoder().decode(AXQuery.self, from: $0) },
+        "QueueAdd": { _ = try JSONDecoder().decode(QueueAdd.self, from: $0) },
+        "QueueCancel": { _ = try JSONDecoder().decode(QueueCancel.self, from: $0) },
+        "QueuePromote": { _ = try JSONDecoder().decode(QueuePromote.self, from: $0) },
+        "QueueReorder": { _ = try JSONDecoder().decode(QueueReorder.self, from: $0) },
+        "HubSync": { _ = try JSONDecoder().decode(HubSync.self, from: $0) },
+        "PlaybackReceipt": { _ = try JSONDecoder().decode(PlaybackReceipt.self, from: $0) },
+        "QueueUpdated": { _ = try JSONDecoder().decode(QueueUpdated.self, from: $0) },
+        "HubUpdated": { _ = try JSONDecoder().decode(HubUpdated.self, from: $0) },
+        "HubAction": { _ = try JSONDecoder().decode(HubAction.self, from: $0) },
+        "AuraStateEvent": { _ = try JSONDecoder().decode(AuraStateEvent.self, from: $0) },
+        "LiveCardEvent": { _ = try JSONDecoder().decode(LiveCardEvent.self, from: $0) },
     ]
 
     @Test func everySpecExampleDecodesIntoItsSwiftType() throws {

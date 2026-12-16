@@ -66,7 +66,8 @@ import Testing
 
     @Test func sessionCreateAdvertisesLiveCapabilities() throws {
         let c = SessionCreate(displays: [], mode: .background, inputBackend: "pid-events")
-        #expect(c.capabilities == ["ax.query", "ax.elements", "live", "voice.out"])
+        #expect(c.capabilities == ["ax.query", "ax.elements", "live", "voice.out", "aura", "hub", "queue"])
+        #expect(LiveProviders.appDefault == "vivic:duplex-live-1")
     }
 
     @Test func voiceFramesRoundTrip() throws {

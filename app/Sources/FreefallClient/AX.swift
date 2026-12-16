@@ -8,7 +8,46 @@ public struct AXNode: CustomStringConvertible {
 
     public init(_ element: AXUIElement) { self.element = element }
 
-    public static func application(pid: pid_t) -> AXNode { AXNode(AXUIElementCreateApplication(pid)) }
+    public static func application(pid: pid_t) -> AXNode {
+        let node = AXNode(AXUIElementCreateApplication(pid))
+        Self.unlockRichAccessibility(pid: pid, node: node)
+        return node
+    }
+
+    private static let unlockLock = NSLock()
+    private static var unlockedPIDs: Set<pid_t> = []
+
+    /// Enables manual accessibility trees on Electron / Chromium apps (WeChat,
+    /// Feishu, VSCode, Slack, Cursor, Chrome, Arc, Edge) without globally setting
+    /// AXEnhancedUserInterface on native macOS apps (avoids disturbing window managers).
+    private static func unlockRichAccessibility(pid: pid_t, node: AXNode) {
+        let shouldUnlock = unlockLock.withLock { () -> Bool in
+            if unlockedPIDs.contains(pid) { return false }
+            if unlockedPIDs.count > 256 { unlockedPIDs.removeAll() }
+            unlockedPIDs.insert(pid)
+            return true
+        }
+        guard shouldUnlock else { return }
+        let bundle = (NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "").lowercased()
+        let isElectronOrWeb = bundle.contains("electron")
+            || bundle.contains("vscode")
+            || bundle.contains("cursor")
+            || bundle.contains("lark")
+            || bundle.contains("feishu")
+            || bundle.contains("wechat")
+            || bundle.contains("xinweixin")
+            || bundle.contains("slack")
+            || bundle.contains("discord")
+            || bundle.contains("notion")
+            || bundle.contains("chrome")
+            || bundle.contains("chromium")
+            || bundle.contains("edge")
+            || bundle.contains("brave")
+            || bundle.contains("arc")
+        if isElectronOrWeb {
+            _ = node.set("AXManualAccessibility", kCFBooleanTrue)
+        }
+    }
     public static var systemWide: AXNode { AXNode(AXUIElementCreateSystemWide()) }
 
     public func attr(_ name: String) -> CFTypeRef? {

@@ -111,10 +111,53 @@ public final class Executor {
             if let a = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, a <= 0 { continue }
             let owner = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
             if owner == own, let n = (w[kCGWindowNumber as String] as? NSNumber)?.intValue, ownClickThrough.contains(n) { continue }
-            out.append(StackedWindow(x: Double(b["X"] ?? 0), y: Double(b["Y"] ?? 0), w: Double(b["Width"] ?? 0), h: Double(b["Height"] ?? 0),
-                                     isTarget: owner == pid && owner != own, owner: w[kCGWindowOwnerName as String] as? String))
+            let bw = Double(b["Width"] ?? 0), bh = Double(b["Height"] ?? 0)
+            let layer = (w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+            let winName = w[kCGWindowName as String] as? String
+            let ownerName = w[kCGWindowOwnerName as String] as? String
+            // macOS Sequoia/Tahoe hosts the Dock inside a full-display transparent layer-20 container
+            // named "Dock" (localized owner "程序坞"/"Dock") and draws the OS cursor as a Window Server
+            // "Cursor" window; skip the fullscreen transparent container and add back the actual visible
+            // Dock bar strip so real Dock icons remain protected from stray clicks.
+            if layer == 20, winName == "Dock", (ownerName == "Dock" || ownerName == "程序坞"), bw >= 600, bh >= 400 {
+                if let dockBar = Self.visibleDockStrip(in: CGRect(x: Double(b["X"] ?? 0), y: Double(b["Y"] ?? 0), width: bw, height: bh)) {
+                    out.append(StackedWindow(x: Double(dockBar.minX), y: Double(dockBar.minY),
+                                             w: Double(dockBar.width), h: Double(dockBar.height),
+                                             isTarget: false, owner: ownerName))
+                }
+                continue
+            }
+            if ownerName == "Window Server", winName == "Cursor" { continue }
+            out.append(StackedWindow(x: Double(b["X"] ?? 0), y: Double(b["Y"] ?? 0), w: bw, h: bh,
+                                     isTarget: owner == pid && owner != own, owner: ownerName))
         }
         return out
+    }
+
+    /// Computes the real visible Dock bar rect in Quartz coordinates (origin top-left) from NSScreen visibleFrame,
+    /// returning nil when the Dock is auto-hidden (zero reserved strip).
+    static func visibleDockStrip(in displayQuartzRect: CGRect) -> CGRect? {
+        guard Thread.isMainThread || !NSScreen.screens.isEmpty else { return nil }
+        guard let mainH = NSScreen.screens.first?.frame.height else { return nil }
+        for screen in NSScreen.screens {
+            let f = screen.frame
+            let q = CGRect(x: f.minX, y: mainH - f.maxY, width: f.width, height: f.height)
+            guard abs(q.minX - displayQuartzRect.minX) < 4 && abs(q.minY - displayQuartzRect.minY) < 4 else { continue }
+            let vf = screen.visibleFrame
+            let bottomH = vf.minY - f.minY
+            if bottomH > 4 {
+                return CGRect(x: q.minX, y: q.maxY - bottomH, width: q.width, height: bottomH)
+            }
+            let leftW = vf.minX - f.minX
+            if leftW > 4 {
+                return CGRect(x: q.minX, y: q.minY, width: leftW, height: q.height)
+            }
+            let rightW = f.maxX - vf.maxX
+            if rightW > 4 {
+                return CGRect(x: q.maxX - rightW, y: q.minY, width: rightW, height: q.height)
+            }
+        }
+        return nil
     }
     /// The `off_target_window` error line for the brain, plus a note for the
     /// user only. Another app's name never goes to the brain or a model: the

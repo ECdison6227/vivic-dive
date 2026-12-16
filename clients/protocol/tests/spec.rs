@@ -182,6 +182,12 @@ fn client_payloads_round_trip_with_every_field() {
     check::<RoutineStep>(&s, "RoutineStep");
     check::<AnswerInsert>(&s, "AnswerInsert");
     check::<DrawEvent>(&s, "DrawEvent");
+    check::<QueueAdd>(&s, "QueueAdd");
+    check::<QueueCancel>(&s, "QueueCancel");
+    check::<QueuePromote>(&s, "QueuePromote");
+    check::<QueueReorder>(&s, "QueueReorder");
+    check::<HubSync>(&s, "HubSync");
+    check::<PlaybackReceipt>(&s, "PlaybackReceipt");
 }
 
 #[test]

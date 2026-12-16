@@ -1,4 +1,5 @@
 import ApplicationServices
+import Carbon
 import CoreGraphics
 import Foundation
 import FreefallCore
@@ -98,6 +99,28 @@ public final class CGEventPoster: EventPoster {
 
     private var downStrokes: [String: KeyStroke] = [:]
 
+    /// Temporarily switch from a CJK IME to an ASCII-capable input source while
+    /// posting modifier shortcuts (e.g. Cmd+L / Cmd+V) so the IME candidate box
+    /// never swallows keyboard shortcuts.
+    private func withASCIISourceIfNeeded(flags: UInt64, _ body: () throws -> Void) rethrows {
+        let hasModifier = (flags & (CGEventFlags.maskCommand.rawValue | CGEventFlags.maskControl.rawValue | CGEventFlags.maskAlternate.rawValue)) != 0
+        guard hasModifier, Thread.isMainThread else {
+            try body()
+            return
+        }
+        let prev = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+        let ascii = TISCopyCurrentASCIICapableKeyboardInputSource()?.takeRetainedValue()
+        var switched = false
+        if let prev, let ascii, !CFEqual(prev, ascii) {
+            TISSelectInputSource(ascii)
+            switched = true
+        }
+        defer {
+            if switched, let prev { TISSelectInputSource(prev) }
+        }
+        try body()
+    }
+
     public func post(_ e: OSEvent, to target: PostTarget) throws {
         let point = (e.x != nil && e.y != nil) ? CGPoint(x: e.x!, y: e.y!) : currentPoint(target)
         switch e.kind {
@@ -133,17 +156,35 @@ public final class CGEventPoster: EventPoster {
                 let ev = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(stroke.code), keyDown: e.kind == .keyDown)
             else { throw PostError.createFailed(e.kind.rawValue) }
             tag(ev, flags: e.flags | stroke.flags)
-            deliver(ev, target)
+            withASCIISourceIfNeeded(flags: e.flags) {
+                deliver(ev, target)
+            }
             downStrokes[key] = e.kind == .keyDown ? stroke : nil
         case .unicode:
+            // macOS CGEventKeyboardSetUnicodeString silently truncates payloads
+            // longer than 20 UTF-16 code units; chunk safely into <=16-unit bursts
+            // without ever splitting a UTF-16 surrogate pair (emoji / rare CJK).
             let units = Array((e.text ?? "").utf16)
-            for down in [true, false] {
-                guard let ev = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else {
-                    throw PostError.createFailed("unicode")
+            let chunkSize = 16
+            var offset = 0
+            while offset < units.count {
+                var end = min(units.count, offset + chunkSize)
+                if end < units.count && (0xD800...0xDBFF).contains(units[end - 1]) {
+                    end -= 1
                 }
-                units.withUnsafeBufferPointer { ev.keyboardSetUnicodeString(stringLength: units.count, unicodeString: $0.baseAddress) }
-                tag(ev, flags: e.flags)
-                deliver(ev, target)
+                if end <= offset { end = min(units.count, offset + 2) }
+                let slice = Array(units[offset..<end])
+                for down in [true, false] {
+                    guard let ev = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else {
+                        throw PostError.createFailed("unicode")
+                    }
+                    slice.withUnsafeBufferPointer {
+                        ev.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: $0.baseAddress)
+                    }
+                    tag(ev, flags: e.flags)
+                    deliver(ev, target)
+                }
+                offset = end
             }
         case .scroll:
             guard let ev = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: Int32(e.dy), wheel2: Int32(e.dx), wheel3: 0) else {
