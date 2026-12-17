@@ -409,29 +409,27 @@ def _match_chinese(s: str, *, last_scroll, now, platform, app) -> Intent | None:
             return Intent("scroll", dy=NOTCH_PX)
         return None
 
-    # Open app / folder / URL (skip compound tasks like "打开计算器算 248+752"
-    # so they go to the planner with speculative leading open instead of
-    # being misparsed as `open "计算器算 248+752"`).
-    m_open = re.fullmatch(r"(?:打开|启动|切到|切换到)\s*(.+)", clean)
-    if m_open and not _ZH_TASKY.search(m_open.group(1)):
-        target = m_open.group(1).strip().strip("「」\"'“”")
-        if target in _ZH_APP_ALIASES:
-            mapped = _ZH_APP_ALIASES[target]
-            if target == "记事本" and resolve_platform(platform) == "windows":
-                mapped = "Notepad"
-            return Intent("open", text=mapped)
-        if (
-            _LEADING_REJECT_WHOLE.search(s)
-            or match_leading_open(clean, platform=platform) is not None
-            or _FILE_EXT_PREFIX.match(target)
-            or target.endswith(("设置", "页面", "网页", "官网", "记录", "消息", "文件", "提醒", "步骤"))
-        ):
-            return None
-        if link := instant_link(target):
-            return Intent("open", text=link)
-        if target and len(target) <= MAX_OPEN_CHARS and _OPEN_NAME.match(target):
-            return Intent("open", text=target)
-
+    # A natural-language tail is never an arbitrary application name. Keep
+    # question punctuation until after matching so "打开微信？" cannot act.
+    m_open = _ZH_OPEN_VERB.fullmatch(s.rstrip("。！!，,"))
+    if not m_open or "？" in s or s.endswith("?"):
+        return None
+    raw = m_open.group(1).strip()
+    quoted = raw[1:-1] if raw.startswith("「") and raw.endswith("」") else _quoted(raw)
+    target = quoted if quoted is not None else raw
+    if not target or _ZH_TASKY.search(target):
+        return None
+    mapped = _ZH_APP_ALIASES.get(target) or _EN_LEADING_APPS_MAP.get(target.lower())
+    if mapped:
+        if target == "记事本" and resolve_platform(platform) == "windows":
+            mapped = "Notepad"
+        return Intent("open", text=mapped)
+    if quoted is None and any(c.isspace() for c in target):
+        return None
+    if link := instant_link(target):
+        return Intent("open", text=link)
+    if target.startswith(("/", "~/")) and "?" not in target and _OPEN_NAME.fullmatch(target):
+        return Intent("open", text=target)
     return None
 
 

@@ -181,8 +181,17 @@ def _norm_stop(text: str) -> str:
 _WAKE_RE = re.compile(
     r"^\s*(?:(?:喂|嗨|嘿|你好|hey|hi|ok|okay)[\s,，!！。、]*)?"
     r"(?:小\s*[vV微维]|vivic|维维|威威)"
-    r"(?:[\s,，!！。、:：]+(.*)|\s*)$",
+    r"(?:(?P<sep>[\s,，!！。、:：]+)(?P<sep_rest>.*)|(?P<tight_rest>[\u4e00-\u9fff].*)|\s*)$",
     re.I,
+)
+
+# When no pause/punctuation follows a Chinese wake word (e.g. "小微打开微信"),
+# require an explicit stop phrase or unambiguous 2+ char desktop command prefix
+# so everyday sentences like "小微发展很难" or "维维回来了没" never bypass the router.
+_TIGHT_WAKE_CMD_PREFIX = re.compile(
+    r"^(?:打开|启动|切到|切换到|帮我|关闭|关掉|搜索|搜一下|查一下|找一下|"
+    r"点击|点一下|按一下|输入|截图|截屏|放大|缩小|复制|粘贴|保存|删除|新建|刷新|"
+    r"返回|后退|前进|滚动|滚一下|向下滚|向上滚|往下滑|往上滑|看一下)"
 )
 
 _FILLER_WORDS = {
@@ -251,7 +260,13 @@ def strip_wake_word(text: str) -> tuple[bool, str]:
     m = _WAKE_RE.match(cleaned)
     if not m:
         return False, cleaned
-    rest = (m.group(1) or "").strip()
+    tight = m.group("tight_rest")
+    if tight is not None:
+        rest = tight.strip()
+        if not (is_stop(rest) or is_partial_stop(rest) or _TIGHT_WAKE_CMD_PREFIX.match(rest)):
+            return False, cleaned
+        return True, rest
+    rest = (m.group("sep_rest") or "").strip()
     return True, rest
 
 

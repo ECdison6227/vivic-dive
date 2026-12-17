@@ -7,6 +7,18 @@ private func step(_ id: String, _ line: String) -> Step {
     Step(id: id, line: line, text: line, status: .done)
 }
 
+@MainActor
+@Test func currentTaskIgnoresActiveHistoryFromOtherSessions() {
+    let state = onboardingState()
+    state.tasks = [
+        TaskRecord(id: "old", run: "s_old/1", title: "old", state: "active", started: Date(), mode: "drive")
+    ]
+    state.brainSession = "s_new"
+    #expect(state.current == nil)
+    state.tasks.append(TaskRecord(id: "new", run: "s_new/1", title: "new", state: "active", started: Date(), mode: "drive"))
+    #expect(state.current?.id == "new")
+}
+
 @Test func aRestartedBrainStartsANewRecordForTheSameTaskID() {
     var tasks: [TaskRecord] = []
     let first = Date(timeIntervalSince1970: 1000)

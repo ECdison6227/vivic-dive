@@ -235,6 +235,7 @@ class Session:
         self.current = None
         self.stopping = False
         self.stopped = set()
+        self.voice_generation = 0
         self._speech_hold_event = asyncio.Event()
         self._speech_hold_event.set()
         self._speech_hold_until = 0.0
@@ -252,6 +253,7 @@ class Session:
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.display = 0
         self.live = None
+        self._live_starting: asyncio.Task | None = None
         # Set from session.create: the app the client aims input at, if any.
         self.target_app = None
         # What the client's frames show: "screen" (the whole display, the
@@ -456,6 +458,7 @@ class Session:
         return t
 
     async def cancel_queued_task(self, task_id: int, *, reason: str = "用户取消", notify_live: bool = True) -> dict:
+        self.invalidate_voice()
         t, was_active = self.live_queue.cancel(task_id, reason=reason)
         if t is None:
             return {"ok": False, "error": f"任务 #{task_id} 不存在或已结束"}
@@ -463,6 +466,7 @@ class Session:
         if was_active and self._active_queue_id == task_id:
             await self.stop(notify=False, clear_queue=False)
             self._active_queue_id = None
+            await self.publish_tasks()
         if self.live is not None:
             rel = getattr(self.live.backend, "release_task_call", None)
             if rel is not None:
@@ -482,6 +486,7 @@ class Session:
         }
 
     async def cancel_all_queued(self, *, include_active: bool = True, reason: str = "已清空任务列表") -> list[int]:
+        self.invalidate_voice()
         cancelled, had_active = self.live_queue.cancel_all(include_active=include_active, reason=reason)
         for tid in cancelled:
             self.ledger.cancel_task(tid)
@@ -530,6 +535,9 @@ class Session:
                     if desc:
                         prompt_text = f"{nxt.title}\n[关联文件中转站条目: {'; '.join(desc)}]"
                 try:
+                    # A stop or revision can arrive while publishing the queue.
+                    if nxt.status != "active" or not self.ledger.is_task_valid(nxt.id, nxt.epoch):
+                        continue
                     if self.turn_busy():
                         # Another turn raced ahead during await; re-queue cleanly without failing
                         nxt.status = "queued"
@@ -549,7 +557,6 @@ class Session:
                             prompt_text,
                             mode=nxt.mode,
                             user=(nxt.origin == "user"),
-                            speculative=(nxt.origin in ("user", "voice")),
                         )
                         started_key = self.current
                         job = self.job
@@ -804,6 +811,10 @@ class Session:
             self.live.feed_audio(payload)
             return
         if kind == 2:
+            if self._live_starting is not None:
+                # Continuous mic audio is neither push-to-talk nor a backlog
+                # of commands to replay once the local models are ready.
+                return
             if len(payload) % 2:
                 self.audio.clear()
                 raise ValueError("invalid PCM16")
@@ -1034,10 +1045,15 @@ class Session:
             case "draw.event":
                 self.draw_event(d)
             case "live.start":
-                # The client already has a live.state with the reason; keep the
-                # session open so it can retry. Direct callers (bench) still get it.
-                with suppress(LiveStartError):
-                    await self.live_start(d.get("provider"), speak=d.get("speak") is True)
+                if self.live is not None or self._live_starting is not None or self.guard_tripped():
+                    return
+                spec = d.get("provider") or self.cfg.live_provider
+                speak = d.get("speak") is True
+                if isinstance(spec, str) and split_spec(spec)[0] in ("local-listen", "local"):
+                    self._live_starting = asyncio.create_task(self._start_local(spec, speak), name=spec)
+                else:
+                    with suppress(LiveStartError):
+                        await self.live_start(d.get("provider"), speak=speak)
             case "live.stop":
                 await self.live_stop()
             case "ax.result":
@@ -1364,10 +1380,9 @@ class Session:
         # keys without looking at the screen: never let them reach a real app.
         if scripted(spec) and not self.scripted_ok(effective_mode):
             raise DryRunOnly()
-        allow_speculative = bool(user) if speculative is None else bool(speculative)
         leading_open = None
         if (
-            allow_speculative
+            speculative is True
             and routine is None
             and key is None
             and provider is None
@@ -1611,7 +1626,7 @@ class Session:
 
     async def run_instant(self, t, intent, decider=None):
         """The matched lines go through the same safety gate, mode checks and
-        client acknowledgements as a model's lines; no model is called."""
+        client acknowledgements as a model's lines."""
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh()
@@ -1625,7 +1640,6 @@ class Session:
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
             self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
             if failed or len(b.timings) < len(lines):
-                self.stopped.add(t.id)
                 why = (
                     failed[0].extra.get("error")
                     if failed and failed[0].extra.get("error")
@@ -1637,6 +1651,7 @@ class Session:
                         else "stopped"
                     )
                 )
+                self.stopped.add(t.id)
                 why = self.INSTANT_ERRORS.get(why.split(":")[0], why)
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
         except instant.InstantError as exc:
@@ -1657,10 +1672,30 @@ class Session:
         await self.label("Listening")
 
     # ------------------------------------------------------------- live mode
+    async def _start_local(self, spec, speak):
+        try:
+            with suppress(LiveStartError):  # live.state already reported the error
+                await self.live_start(spec, speak)
+        finally:
+            if self._live_starting is asyncio.current_task():
+                self._live_starting = None
+
+    def _cancel_live_start(self):
+        pending = self._live_starting
+        if pending is not None and self.live is None:
+            self._live_starting = None
+            pending.cancel()
+            return pending
+        return None
+
     async def live_start(self, provider=None, speak=False):
         from ..live import LiveAgent, ProviderGrounder, Resolver, make_backend
 
-        if self.live is not None or self.guard_tripped():
+        if (
+            self.live is not None
+            or self.guard_tripped()
+            or (self._live_starting is not None and self._live_starting is not asyncio.current_task())
+        ):
             return
         cfg = self.cfg
         if provider is not None and not isinstance(provider, str):
@@ -1676,7 +1711,7 @@ class Session:
                 error="Voice stays on this Mac is on: Live mode would stream your voice to its model",
             )
             raise ValueError("live mode is off while voice stays on this Mac")
-        backend = None
+        backend = agent = None
         try:
             backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms)
             bind = getattr(backend, "bind_session", None)
@@ -1694,6 +1729,13 @@ class Session:
             resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements)
             agent = LiveAgent(self, backend, resolver, decider, speak=speak)
             await agent.start()
+            if asyncio.current_task().cancelling() or self.guard_tripped():
+                raise asyncio.CancelledError
+        except asyncio.CancelledError:
+            if agent is not None:
+                with suppress(Exception):
+                    await agent.close()
+            raise
         except Exception as exc:
             # Say why (no key, a dead proxy) instead of a bare "cannot start".
             # redact() scrubs URL credentials and the proxy passwords in use.
@@ -1711,28 +1753,41 @@ class Session:
         await self.emit("live.state", on=True, provider=backend.name, fps=backend.max_fps, audio_rate=24000)
         await self.label("Listening")
 
-    def set_speech_hold(self, active: bool, *, timeout_s: float = 1.5) -> None:
-        """Pause dispatching new mutating actions briefly while the user begins speaking."""
+    def invalidate_voice(self) -> None:
+        """Fence off in-flight local routing and any events it already queued."""
+        self.voice_generation += 1
+        self.set_speech_hold(False)
+
+    def set_speech_hold(self, active: bool, *, timeout_s: float = 8.5) -> None:
+        """Pause mutating actions until speech and routing have settled."""
         if active:
-            self._speech_hold_until = time.monotonic() + max(0.1, min(3.0, float(timeout_s)))
+            self._speech_hold_until = time.monotonic() + max(0.1, min(10.0, float(timeout_s)))
             self._speech_hold_event.clear()
         else:
             self._speech_hold_until = 0.0
             self._speech_hold_event.set()
 
-    async def wait_speech_hold(self) -> None:
+    async def wait_speech_hold(self, *, max_total_s: float = 10.0) -> None:
         """Wait for a brief speech-onset hold to clear (bounded so VAD can never deadlock a run)."""
-        if self._speech_hold_event.is_set():
-            return
-        remaining = self._speech_hold_until - time.monotonic()
-        if remaining <= 0:
-            self.set_speech_hold(False)
-            return
-        with suppress(asyncio.TimeoutError):
-            await asyncio.wait_for(self._speech_hold_event.wait(), timeout=remaining)
+        cap_deadline = time.monotonic() + max(0.1, float(max_total_s))
+        while not self._speech_hold_event.is_set():
+            now = time.monotonic()
+            remaining = min(self._speech_hold_until, cap_deadline) - now
+            if remaining <= 0:
+                self.set_speech_hold(False)
+                return
+            # Speech may renew the deadline while an action is already waiting,
+            # but never past this waiter's cumulative cap_deadline.
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._speech_hold_event.wait(), timeout=remaining)
 
     async def live_stop(self, notify=True, *, disconnected=False):
-        self.set_speech_hold(False)
+        self.invalidate_voice()
+        if pending := self._cancel_live_start():
+            await asyncio.gather(pending, return_exceptions=True)
+            if notify and self.live is None and self._live_starting is None:
+                await self.emit("live.state", on=False, provider=pending.get_name())
+            return
         agent, self.live = self.live, None
         if agent is None:
             return
@@ -1855,9 +1910,10 @@ class Session:
 
     async def stop(self, notify=True, clear_queue=True):
         self.stopping = True
-        self.set_speech_hold(False)
+        self.invalidate_voice()
+        pending = self._cancel_live_start()
         try:
-            cancelled = []
+            cancelled = [pending] if pending else []
             self.audio.clear()
             self.audio_overflow = False
             # Emergency stop halts the entire queued pipeline; single-task cancel passes clear_queue=False.
@@ -1900,6 +1956,8 @@ class Session:
             self.stopping = False
             self._turn_idle.set()
         if notify:
+            if pending and self.live is None and self._live_starting is None:
+                await self.emit("live.state", on=False, provider=pending.get_name())
             await self.label("Paused")
             await self.publish_tasks()
             await self.publish_queue()

@@ -44,33 +44,34 @@ struct BuddyGlyph: View {
     }
 }
 
-/// Sculpted Figma/Apple-craft tailless AI cursor dart with exact pointer hotspot at (3, 3) inside 28x28.
-/// Distinct silhouette from the user's macOS black arrow, filled with Vivic's official pearlescent gradient.
+/// Compact Computer-Use-style rounded dart pointer with exact hotspot at (3, 3) inside 28x28.
+/// Tighter, friendlier silhouette (~15pt visual span) with rounded corners and gentle tail notch.
 public struct AICursorArrowShape: Shape {
     public init() {}
     public func path(in rect: CGRect) -> Path {
         let k = rect.width / 28
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
         var path = Path()
-        // Rounded precision tip right at (3, 3)
-        path.move(to: p(3.0, 4.3))
-        path.addQuadCurve(to: p(4.3, 3.0), control: p(2.8, 2.8))
-        // Upper wing sweeping gracefully down-right
-        path.addLine(to: p(21.2, 10.6))
-        path.addQuadCurve(to: p(21.0, 13.0), control: p(22.9, 11.4))
-        // Concave organic dart notch curving gently inward to the waist
-        path.addQuadCurve(to: p(13.1, 14.3), control: p(15.6, 13.6))
-        path.addQuadCurve(to: p(10.6, 21.6), control: p(12.2, 17.6))
-        // Lower-left wing rounding back up to the precision tip
-        path.addQuadCurve(to: p(8.2, 21.4), control: p(9.6, 23.3))
+        // Smooth rounded tip anchored at (3, 3)
+        path.move(to: p(3.2, 5.2))
+        path.addQuadCurve(to: p(5.3, 3.2), control: p(2.8, 2.8))
+        // Upper-right edge to softly rounded right wing
+        path.addLine(to: p(15.4, 7.2))
+        path.addQuadCurve(to: p(15.6, 10.0), control: p(17.7, 8.2))
+        // Gentle rounded inward notch at the waist
+        path.addLine(to: p(11.6, 11.8))
+        path.addQuadCurve(to: p(10.8, 12.7), control: p(11.0, 12.1))
+        // Down to softly rounded bottom wing
+        path.addLine(to: p(9.2, 16.4))
+        path.addQuadCurve(to: p(6.4, 16.0), control: p(7.9, 18.4))
         path.closeSubpath()
         return path
     }
 }
 
-/// The Vivic pearlescent gradient AI mouse cursor. 28 x 28, exact pointer tip at (3, 3).
-/// Keeps Vivic's exact brand gradient across states (never switching to harsh brick-red),
-/// with crisp dual-layer outline so it stays legible on pure white and deep black surfaces alike.
+/// Tiny hollow Computer-Use-style AI cursor with a crisp colorful prismatic outline.
+/// 28 x 28 layout box with exact pointer tip at (3, 3); transparent center lets desktop content
+/// show through while a subtle contrast backing keeps the colorful stroke legible on light & dark UI.
 public struct BuddyView: View {
     public let state: BuddyState
     public var micLevel: Double = 0
@@ -86,59 +87,77 @@ public struct BuddyView: View {
         self.burst = burst
     }
 
-    private var outerRimColor: Color {
+    private var strokeColors: [Color] {
         switch state {
-        case .error: return Color(red: 0.88, green: 0.11, blue: 0.28).opacity(0.90)
-        case .waiting, .paused: return Color(red: 0.85, green: 0.47, blue: 0.02).opacity(0.85)
-        default: return Color(red: 0.14, green: 0.12, blue: 0.24).opacity(0.32)
+        case .error:
+            return [
+                Color(red: 0.96, green: 0.25, blue: 0.37),
+                Color(red: 0.98, green: 0.45, blue: 0.32),
+                Color(red: 0.96, green: 0.25, blue: 0.37),
+            ]
+        case .waiting, .paused:
+            return [
+                Color(red: 0.98, green: 0.75, blue: 0.14),
+                Color(red: 0.96, green: 0.56, blue: 0.12),
+                Color(red: 0.98, green: 0.75, blue: 0.14),
+            ]
+        default:
+            return [
+                Color(red: 0.05, green: 0.85, blue: 0.80),  // cyan-mint
+                Color(red: 0.24, green: 0.58, blue: 0.99),  // sky blue
+                Color(red: 0.66, green: 0.36, blue: 0.98),  // violet
+                Color(red: 0.96, green: 0.34, blue: 0.64),  // coral pink
+                Color(red: 0.99, green: 0.68, blue: 0.18),  // warm amber
+                Color(red: 0.05, green: 0.85, blue: 0.80),  // loop cleanly
+            ]
         }
     }
 
     public var body: some View {
         let reduce = Theme.Motion.reduce
+        let angleDeg: Double = (state == .thinking && !reduce)
+            ? (time * 180).truncatingRemainder(dividingBy: 360)
+            : -35
+        let rainbowStroke = AngularGradient(
+            colors: strokeColors,
+            center: UnitPoint(x: 9.5 / 28, y: 9.5 / 28),
+            angle: .degrees(angleDeg)
+        )
         ZStack {
             if let b = burst, b < 0.42 {
                 let k = b / 0.42
                 Circle()
-                    .stroke(VivicBrandStyle.primaryGradient, lineWidth: 1.3)
-                    .frame(width: 22, height: 22)
-                    .scaleEffect(0.38 + 0.85 * k)
-                    .opacity(0.55 * (1 - k))
+                    .stroke(rainbowStroke, lineWidth: 1.4)
+                    .frame(width: 20, height: 20)
+                    .scaleEffect(0.35 + 0.80 * k)
+                    .opacity(0.60 * (1 - k))
                     .position(x: 3.5, y: 3.5)
             }
-            // Official Vivic 4-stop pearlescent gradient (#12d8cf -> #4fb6f4 -> #e58cfb -> #8b68d4)
+            // Translucent hollow glass center (shows background through like Computer Use)
             AICursorArrowShape()
-                .fill(VivicBrandStyle.primaryGradient)
-                .saturation(state == .waiting || state == .paused ? 0.55 : 1.0)
-            // Soft #ffe6ff upper-center pearlescent inner bloom
+                .fill(Color.white.opacity(0.10))
+            // Subtle outer edge for legibility without muddying the colors on light surfaces
             AICursorArrowShape()
-                .fill(VivicBrandStyle.innerBloom)
-            // Diagonal white silk sheen (static normally; slow 1.6s sweep while thinking)
-            if state == .thinking && !reduce {
-                let sweep = CGFloat((time.truncatingRemainder(dividingBy: 1.6)) / 1.6)
-                LinearGradient(
-                    colors: [.clear, Color.white.opacity(0.55), .clear],
-                    startPoint: .leading,
-                    endPoint: .trailing
+                .stroke(
+                    Color.black.opacity(0.14),
+                    style: StrokeStyle(lineWidth: 2.9, lineCap: .round, lineJoin: .round)
                 )
-                .frame(width: 11, height: 42)
-                .rotationEffect(.degrees(25))
-                .offset(x: -22 + 44 * sweep)
-                .mask(AICursorArrowShape())
-            } else {
-                AICursorArrowShape()
-                    .fill(VivicBrandStyle.silkSheen.opacity(0.55))
-            }
-            // Dual contrast outline: pure white inner rim for dark apps + delicate dark hairline for white apps
+            // Soft luminous inner highlight under the rainbow rim
             AICursorArrowShape()
-                .stroke(Color.white.opacity(0.96), style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round))
+                .stroke(
+                    Color.white.opacity(0.42),
+                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                )
+            // Primary vivid colorful outline stroke
             AICursorArrowShape()
-                .stroke(outerRimColor, style: StrokeStyle(lineWidth: state == .error ? 1.2 : 0.65, lineCap: .round, lineJoin: .round))
-                .scaleEffect(1.04, anchor: UnitPoint(x: 11 / 28, y: 11 / 28))
+                .stroke(
+                    rainbowStroke,
+                    style: StrokeStyle(lineWidth: 2.25, lineCap: .round, lineJoin: .round)
+                )
         }
         .frame(width: 28, height: 28)
         .compositingGroup()
-        .shadow(color: Color.black.opacity(0.24), radius: 2.8, x: 0.4, y: 1.6)
+        .shadow(color: Color.black.opacity(0.22), radius: 2.2, x: 0.3, y: 1.2)
         .animation(.easeInOut(duration: Theme.Duration.fast), value: state)
         .accessibilityHidden(true)
     }

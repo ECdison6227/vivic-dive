@@ -1,9 +1,11 @@
-"""Speculative leading `open` for compound commands and macOS shortcut prompts."""
+"""Compound requests use the planner by default. Legacy pre-opening is opt-in only."""
 
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -11,9 +13,10 @@ from PIL import Image
 from brain_host import as_brain_host
 from freefall import instant
 from freefall.brain.prompt import system_prompt
+from freefall.config import Config
 from freefall.providers.fake import FakeProvider
-from freefall.server.session import HEADER
-from test_server import ack, client, send, until
+from freefall.server.session import HEADER, Session
+from test_server import ack, client, frame, send, until
 
 
 def _stamped_frame(seq: int, color: str, ts: float) -> bytes:
@@ -138,6 +141,17 @@ def test_match_leading_open_rejects(text):
 @pytest.mark.parametrize(
     "text",
     [
+        "打开蓝牙",
+        "打开深色模式",
+        "打开微信找小王",
+        "打开微信？",
+        "请打开微信?",
+        "打开微信看小王的对话",
+        "打开微信然后发个消息",
+        "切换到未知软件",
+        "打开 Chrome 看天气",
+        "打开 https://example.com 看天气",
+        "打开 ~/Downloads 然后搜索",
         "打开计算器算 248+752",
         "打开微信看下新消息",
         "打开 Chrome 搜索天气",
@@ -183,6 +197,19 @@ def test_macos_prompt_includes_shortcut_batches_and_replaces_spotlight():
     assert "press #N" not in app_prompt
 
 
+@asynccontextmanager
+async def _planner_session(mode):
+    # Use the real command/result protocol and task store without a socket.
+    out = asyncio.Queue()
+    s = Session(Config(provider="openrouter:test/planner", decider="fake"), ws=SimpleNamespace(send=out.put))
+    try:
+        await s.create(dict(mode=mode, modes=[mode], platform="macos", drive_consent=mode == "drive"))
+        await s.receive(frame())
+        yield SimpleNamespace(send=s.receive, recv=out.get), s
+    finally:
+        await s.close()
+
+
 def _install_planner(monkeypatch, turns, seen):
     class Planner(FakeProvider):
         async def stream(self, messages, *a, **kw):
@@ -194,48 +221,48 @@ def _install_planner(monkeypatch, turns, seen):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
 
 
+@pytest.mark.parametrize(
+    ("text", "target"),
+    [
+        ("打开微信", "WeChat"),
+        ("请启动「飞书」", "Feishu"),
+        ("切换到 Chrome", "Google Chrome"),
+        ("打开 /tmp/报告", "/tmp/报告"),
+        ("打开 ~/Downloads", "~/Downloads"),
+        ('打开 "~/My Folder"', "~/My Folder"),
+        ("打开 https://example.org/a?q=b", "https://example.org/a?q=b"),
+        ("打开 example.org", "https://example.org"),
+    ],
+)
+def test_chinese_open_exact_alias_path_or_link(text, target):
+    assert instant.match(text, platform="macos") == instant.Intent("open", text=target)
+
+
 @pytest.mark.parametrize("mode", ["drive", "background"])
-def test_speculative_open_runs_before_turn_one(monkeypatch, mode):
+@pytest.mark.parametrize("origin", ["typed", "voice", "user"])
+def test_compound_open_goes_straight_to_planner(monkeypatch, mode, origin):
     as_brain_host(monkeypatch, "macos")
-    seen: list[tuple[str, str]] = []
+    seen = []
     _install_planner(monkeypatch, [['done "all set"']], seen)
+    monkeypatch.setattr(instant, "match_leading_open", lambda *a, **kw: pytest.fail("unexpected pre-open"))
+    text = "打开计算器算 248+752"
 
     async def run():
-        async with client(mode, platform="macos", drive_consent=(mode == "drive")) as (ws, s):
-            s.cfg.provider = "openrouter:test/planner"
-            s.cfg.app_response_timeout_s = 0.01
-            # Finder frontmost must NOT suppress speculative open of Calculator!
-            s.state["frontmost_app"] = "Finder"
-            await send(ws, "input.text.append", text="打开计算器算 248+752")
+        async with _planner_session(mode) as (ws, s):
+            if origin == "typed":
+                await send(ws, "input.text.append", text=text)
+            else:
+                await s.enqueue_task(text, origin=origin)
             first = (await until(ws, "computer.commands"))["cmds"][0]
-            assert first["line"] == 'open "Calculator"'
-            assert seen == [], "open must dispatch before the vision planner is called"
-            if mode == "drive":
-                s.state["frontmost_app"] = "计算器"
-                await ws.send(_stamped_frame(18, "blue", ts=2.0))
-                await send(ws, "media.frame.meta", seq=18, display=7, captured=2.0)
+            assert first["line"] == 'done "all set"'
             await ack(ws, first)
-            done = (await until(ws, "computer.commands"))["cmds"][0]
-            assert done["line"] == 'done "all set"'
-            await ack(ws, done)
             await until(ws, "task.updated", state="done")
             assert not s.stopped
 
     asyncio.run(run())
     assert len(seen) == 1
-    ctx = seen[0][1]
-    if mode == "drive":
-        assert (
-            'Initial step (before turn 1): opened "Calculator" (frontmost with refreshed frame at task start).' in ctx
-        )
-        assert "on later turns always follow the current screenshot" in ctx
-        # Stale Finder frontmost_app must have been refreshed to the new localized app name.
-        assert '"frontmost_app": "Finder"' not in ctx
-        assert "计算器" in ctx
-    else:
-        assert 'Initial step (before turn 1): ran open "Calculator" as the background target;' in ctx
-    assert "算 248+752" in ctx
-    assert 'open "Calculator" (ok)' in ctx
+    assert text in seen[0][1]
+    assert "Initial step (before turn 1):" not in seen[0][1]
 
 
 def test_speculative_open_unconfirmed_frontmost_warns_planner(monkeypatch):
@@ -248,7 +275,7 @@ def test_speculative_open_unconfirmed_frontmost_warns_planner(monkeypatch):
             s.cfg.provider = "openrouter:test/planner"
             s.cfg.app_response_timeout_s = 0.01
             s.state["frontmost_app"] = "Finder"
-            await send(ws, "input.text.append", text="打开微信，看消息")
+            await s.start("打开微信，看消息", user=True, speculative=True)
             first = (await until(ws, "computer.commands"))["cmds"][0]
             assert first["line"] == 'open "WeChat"'
             # Do not update frontmost_app (simulates slow cold launch)
@@ -290,7 +317,7 @@ def test_speculative_open_skips_when_already_frontmost(monkeypatch):
             s.cfg.provider = "openrouter:test/planner"
             s.cfg.app_response_timeout_s = 0.01
             s.state["frontmost_app"] = "微信"
-            await send(ws, "input.text.append", text="打开微信，给zlf发早上好")
+            await s.start("打开微信，给zlf发早上好", user=True, speculative=True)
             first = (await until(ws, "computer.commands"))["cmds"][0]
             assert first["line"] == 'done "already open"'
             await ack(ws, first)
@@ -338,35 +365,6 @@ def test_speculative_open_skips_in_dry_run_and_guide(monkeypatch):
     assert "Initial step (before turn 1):" not in seen_guide[0][1]
 
 
-def test_speculative_open_runs_for_queued_voice_task(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
-    seen: list[tuple[str, str]] = []
-    _install_planner(monkeypatch, [['done "voice"']], seen)
-
-    async def run():
-        async with client("drive", platform="macos", drive_consent=True) as (ws, s):
-            s.cfg.provider = "openrouter:test/planner"
-            s.cfg.app_response_timeout_s = 0.01
-            s.state["frontmost_app"] = "Finder"
-            await s.enqueue_task("打开计算器，算 2+2", origin="voice")
-            first = (await until(ws, "computer.commands"))["cmds"][0]
-            assert first["line"] == 'open "Calculator"'
-            s.state["frontmost_app"] = "Calculator"
-            await ws.send(_stamped_frame(18, "green", ts=2.0))
-            await send(ws, "media.frame.meta", seq=18, display=7, captured=2.0)
-            await ack(ws, first)
-            done = (await until(ws, "computer.commands"))["cmds"][0]
-            assert done["line"] == 'done "voice"'
-            await ack(ws, done)
-            await until(ws, "task.updated", state="done")
-
-    asyncio.run(run())
-    assert (
-        'Initial step (before turn 1): opened "Calculator" (frontmost with refreshed frame at task start).'
-        in seen[0][1]
-    )
-
-
 def test_speculative_open_warns_when_frontmost_updated_without_new_frame(monkeypatch):
     as_brain_host(monkeypatch, "macos")
     seen: list[tuple[str, str]] = []
@@ -377,7 +375,7 @@ def test_speculative_open_warns_when_frontmost_updated_without_new_frame(monkeyp
             s.cfg.provider = "openrouter:test/planner"
             s.cfg.app_response_timeout_s = 0.01
             s.state["frontmost_app"] = "Finder"
-            await send(ws, "input.text.append", text="打开微信，看消息")
+            await s.start("打开微信，看消息", user=True, speculative=True)
             first = (await until(ws, "computer.commands"))["cmds"][0]
             assert first["line"] == 'open "WeChat"'
             # Update frontmost_app, but do NOT send a refreshed frame
@@ -401,7 +399,7 @@ def test_speculative_open_rejects_pre_open_captured_frame(monkeypatch):
             s.cfg.provider = "openrouter:test/planner"
             s.cfg.app_response_timeout_s = 0.01
             s.state["frontmost_app"] = "Finder"
-            await send(ws, "input.text.append", text="打开微信，查看消息")
+            await s.start("打开微信，查看消息", user=True, speculative=True)
             first = (await until(ws, "computer.commands"))["cmds"][0]
             assert first["line"] == 'open "WeChat"'
             s.state["frontmost_app"] = "WeChat"
@@ -437,16 +435,15 @@ def test_speculative_open_skips_on_windows_client(monkeypatch):
 
 
 @pytest.mark.parametrize("mode", ["drive", "background"])
-def test_speculative_open_failure_falls_back_to_planner(monkeypatch, mode):
+def test_instant_app_not_found_reports_error_without_planner(monkeypatch, mode):
     as_brain_host(monkeypatch, "macos")
     seen: list[tuple[str, str]] = []
-    _install_planner(monkeypatch, [['done "recovered"']], seen)
+    _install_planner(monkeypatch, [['done "should_not_run"']], seen)
 
     async def run():
-        async with client(mode, platform="macos", drive_consent=(mode == "drive")) as (ws, s):
-            s.cfg.provider = "openrouter:test/planner"
+        async with _planner_session(mode) as (ws, s):
             s.cfg.app_response_timeout_s = 0.01
-            await send(ws, "input.text.append", text="打开微信，看消息")
+            await send(ws, "input.text.append", text="打开微信")
             first = (await until(ws, "computer.commands"))["cmds"][0]
             assert first["line"] == 'open "WeChat"'
             await send(
@@ -454,16 +451,14 @@ def test_speculative_open_failure_falls_back_to_planner(monkeypatch, mode):
                 "computer.command.results",
                 results=[dict(cmd_id=first["cmd_id"], at=1, ok=False, error="open_not_found")],
             )
-            # Planner still runs cleanly without speculative-open killswitch abort.
-            second = (await until(ws, "computer.commands"))["cmds"][0]
-            assert second["line"] == 'done "recovered"'
-            await ack(ws, second)
-            await until(ws, "task.updated", state="done")
-            assert not s.stopped
+            err = await until(ws, "error")
+            assert err["code"] == "instant"
+            assert "no app or folder by that name" in err["message"]
+            await until(ws, "task.updated", state="stopped")
+            assert s.stopped
 
     asyncio.run(run())
-    assert len(seen) == 1
-    assert "Initial step (before turn 1):" not in seen[0][1]
+    assert seen == []
 
 
 def test_speculative_open_checks_key_first(monkeypatch):

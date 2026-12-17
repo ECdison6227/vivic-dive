@@ -531,8 +531,14 @@ class LiveAgent:
                     await self.s.live_stop(disconnected=True)
                 return
 
+    def _stale_voice(self, ev: LiveEvent) -> bool:
+        generation = ev.meta.get("voice_generation")
+        return generation is not None and (self.closed or generation != self.s.voice_generation or self.s.stopping)
+
     async def _on_event(self, ev: LiveEvent) -> None:
         s = self.s
+        if self._stale_voice(ev):
+            return
         if ev.kind == "tool_call":
             t = asyncio.create_task(self._tool(ev))
             self.tasks.add(t)
@@ -564,6 +570,8 @@ class LiveAgent:
             self.user_text = ev.text if (ev.final or replace) else (self.user_text + ev.text)
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
+            if self._stale_voice(ev):
+                return
             clean_utt = self.user_text.strip()
             # Safety-first local stop bypass:
             # - On streaming partials (`final=False`), only unmistakable emergency words
@@ -575,7 +583,9 @@ class LiveAgent:
                 from ..audio.utterance import is_stop as _is_stop
 
                 matched_stop = _is_stop(clean_utt) if ev.final else _is_partial_stop(clean_utt)
-                if matched_stop and (s.turn_busy() or s.live_queue.active() is not None):
+                if matched_stop and (
+                    s.turn_busy() or s.live_queue.active() is not None or "voice_generation" in ev.meta
+                ):
                     self._claimed_fast_rev = s.ledger.utterance_rev
                     self._claimed_fast_at = s.clock.now()
                     self._claimed_fast_text = clean_utt
@@ -612,6 +622,9 @@ class LiveAgent:
                         self._claimed_fast_at = s.clock.now()
                         self._claimed_fast_text = clean_utt
                         await s.emit_aura("acting", intensity=0.82, detail=clean_utt[:24])
+                        if self._stale_voice(ev) or s.turn_busy():
+                            self._claimed_fast_rev = -1
+                            return
                         try:
                             started = s.start_instant(clean_utt, fast_intent, mode=None, decider=None, user=True)
                             self._claimed_fast_task_id = started.get("task_id") if isinstance(started, dict) else None
@@ -712,6 +725,8 @@ class LiveAgent:
 
     # ------------------------------------------------------------------- tools
     async def _tool(self, ev: LiveEvent) -> None:
+        if self._stale_voice(ev):
+            return
         t0 = self.s.clock.now()
         self.last_tool_t = t0
         if getattr(self.backend, "is_orchestrated_voice", False):
@@ -954,36 +969,56 @@ class LiveAgent:
             await s.stop(True)
             return {"ok": True, "summary": "已停止全部操作并清空队列"}
         if op == "cancel":
-            if task_id is not None:
-                res = await s.cancel_queued_task(int(task_id), reason="语音取消", notify_live=False)
-                return res
             active = s.live_queue.active()
+            # Queue ids and task-store ids are separate namespaces. A
+            # targeted queue cancellation must never stop unrelated typing.
+            if task_id is not None and (s.live_queue.get(int(task_id)) is not None or int(task_id) != s.current):
+                return await s.cancel_queued_task(int(task_id), reason="语音取消", notify_live=False)
             if active is not None:
                 return await s.cancel_queued_task(active.id, reason="语音取消当前任务", notify_live=False)
+            if s.current in s.user_tasks:
+                await s.stop(notify=True, clear_queue=False)
+                return {"ok": True, "was_active": True, "summary": "已取消当前任务"}
+            s.invalidate_voice()
             return {"ok": True, "summary": "当前没有进行中的任务"}
         if op == "amend":
             old_epoch = s.ledger.epoch
-            voice_ids = [
+            active = s.live_queue.active()
+            replace_user = active is not None and active.origin == "user"
+            typed = active is None and s.current in s.user_tasks
+            replace_ids = [
                 it["id"]
                 for it in s.live_queue.snapshot(history_limit=0)["items"]
-                if it.get("origin") == "voice" and int(it.get("epoch", 0)) <= old_epoch
+                if (it["origin"] == "voice" and it["epoch"] <= old_epoch) or (replace_user and it["id"] == active.id)
             ]
-            directive = s.ledger.revise(cancel_tasks=voice_ids)
-            cancelled_ids, had_active = s.live_queue.cancel_by_epoch(
-                old_epoch, origins=("voice",), reason="已按新要求替换"
-            )
-            if had_active:
-                await s.stop(False)
+            directive = s.ledger.revise(cancel_tasks=replace_ids)
+            for tid in replace_ids:
+                s.live_queue.cancel(tid, reason="已按新要求替换")
+            # revise() invalidates the whole previous epoch. Carry untouched
+            # manual/batch work forward so the pump will still run it.
+            for item in s.live_queue.snapshot(history_limit=0)["items"]:
+                kept = s.live_queue.get(item["id"])
+                kept.epoch = s.ledger.bind_task(kept.id)
+                if kept is active:
+                    s._active_task_epoch = kept.epoch
+            generation = s.voice_generation + 1
+            if typed or (active is not None and active.id in replace_ids):
+                await s.stop(notify=False, clear_queue=False)
+                await s.publish_tasks()
+            else:
+                s.invalidate_voice()
             await s.publish_queue()
             ctx = directive.system_context()
             push = getattr(self.backend, "push_thinking", None)
             if ctx and push is not None:
                 await push(ctx)
+            if generation != s.voice_generation or s.stopping:
+                return {"ok": False, "error": "指令已停止"}
             if not intent.strip():
                 return {
                     "ok": True,
-                    "cancelled": cancelled_ids,
-                    "summary": "已中止旧语音任务，等待新指令",
+                    "cancelled": replace_ids,
+                    "summary": "已中止旧任务，等待新指令",
                     "epoch": directive.new_epoch,
                 }
             t = await s.enqueue_task(

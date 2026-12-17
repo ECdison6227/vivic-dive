@@ -630,7 +630,7 @@ final class AppState: ObservableObject {
         return "\(p.name) needs a key. Paste it in Settings > Models."
     }
 
-    var current: TaskRecord? { tasks.first { $0.state == "active" } }
+    var current: TaskRecord? { TaskBook.activeIndex(session: brainSession, in: tasks).map { tasks[$0] } }
     var recent: [TaskRecord] { Array(tasks.filter { $0.state != "active" }.prefix(3)) }
 
     // MARK: - Session
@@ -1031,7 +1031,6 @@ final class AppState: ObservableObject {
     func setLive(_ on: Bool) {
         if on == cloudLiveActive { return }
         if !on { wantsLive = false; endLive(notify: true); return }
-        if localListenActive { endLive(notify: true) }
         // Live streams the mic to its model: refused while the voice stays on
         // this Mac (the brain refuses it too), before asking for any consent.
         if voiceKeptLocal || voiceStaysLocal {
@@ -1039,11 +1038,12 @@ final class AppState: ObservableObject {
             overlay.model.showError("Voice stays on this Mac: Live is off")
             return
         }
-        // Check Vivic Live voice key up front for non-loopback endpoints so the user gets an instant message.
+        // Never tear down a working local listener for an unconfigured Vivic Live connection.
         let liveSpec = LiveProviders.forApp(liveProvider)
-        if liveSpec.lowercased().hasPrefix("vivic:"), !keyIsSaved("VIVIC_VOICE_KEY") {
+        let vendor = liveSpec.split(separator: ":").first?.lowercased() ?? ""
+        if ["vivic", "vivic-live", "duplex-live"].contains(vendor), !keyIsSaved("VIVIC_VOICE_KEY") {
             let host = URL(string: vivicVoiceURL)?.host ?? ""
-            if host.isEmpty || !Disclosure.isLoopback(host: host) {
+            if localListenActive || host.isEmpty || !Disclosure.isLoopback(host: host) {
                 liveDetail = "请先在「连接设置」填入 Vivic Live 语音密钥"
                 return
             }
@@ -1056,6 +1056,7 @@ final class AppState: ObservableObject {
             showDisclosure()
             return
         }
+        if localListenActive { endLive(notify: true) }
         if listening { stopListening() }
         // Prefer unified DuplexAudioEngine (single AVAudioEngine with VPIO AEC)
         // whenever a session exists, falling back cleanly to MicStreamer.

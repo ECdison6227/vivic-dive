@@ -1,12 +1,15 @@
-"""Deterministic offline tests for v0.7.0 local open-source continuous listening,
-utterance wake/filler/connector helpers, SHA-256 model manifest, and speech-onset hold."""
+"""Deterministic offline tests for local open-source continuous listening (v0.7.2 quiet-room direct mode),
+utterance wake/filler/connector helpers, SHA-256 model manifest, and bounded speech-onset hold."""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import math
 import struct
+import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -169,7 +172,7 @@ def test_parse_route_json():
     assert _parse_route_json("not json", "x") is None
 
 
-def test_local_listen_holds_on_speech_and_drops_idle_chat():
+def test_local_listen_direct_when_idle_and_routes_when_busy():
     async def run() -> None:
         routed: list[tuple[str, dict]] = []
 
@@ -179,29 +182,32 @@ def test_local_listen_holds_on_speech_and_drops_idle_chat():
                 return RouteDecision(for_me=0.1, op="ignore", task="")
             return RouteDecision(for_me=0.9, op="amend", task="用计算器算 2026 减 1024")
 
-        # 1) Idle side-talk is dropped silently without emitting transcript_in or tool_call.
+        # 1) Idle quiet-room direct passthrough: fillers and stray stops drop locally,
+        #    normal commands pass straight through with 0 router calls.
         now = [100.0]
         backend = LocalListenBackend(
             "sensevoice",
             Config(provider="fake:demo"),
             vad_factory=lambda _: FakeVAD(),
-            asr_factory=lambda _k, _d: FakeASR("等会儿去吃火锅吧"),
+            asr_factory=lambda _k, _d: FakeASR("帮我查一下今天日程"),
             router_fn=router,
             clock=lambda: now[0],
         )
         sess = FakeSession(busy=False)
         backend.bind_session(sess)
         await backend.connect("sys", [])
-        await backend._handle_final_utterance("等会儿去吃火锅吧")
         await backend._handle_final_utterance("哈哈哈")
         await backend._handle_final_utterance("停")  # stray stop while idle is dropped
+        await backend._handle_final_utterance("帮我查一下今天日程")
         await backend.close()
 
         evs = [ev async for ev in backend.events()]
-        assert not any(ev.kind in ("transcript_in", "tool_call") for ev in evs)
-        assert len(routed) == 1  # filler and stray idle stop never called router
+        calls = [ev for ev in evs if ev.kind == "tool_call"]
+        assert len(calls) == 1
+        assert calls[0].args == {"op": "new", "intent": "帮我查一下今天日程"}
+        assert routed == []  # idle direct mode never incurs an extra router round-trip
 
-        # 2) Busy amend rewrites task with context and emits operate(op="amend").
+        # 2) Busy barge-in still routes: ignore drops quietly, amend rewrites with context.
         backend2 = LocalListenBackend(
             "qwen3-asr",
             Config(provider="fake:demo"),
@@ -215,17 +221,21 @@ def test_local_listen_holds_on_speech_and_drops_idle_chat():
         await backend2.connect("sys", [])
         await backend2._on_speech_start()
         assert sess2.holds[-1] is True
+        await backend2._handle_final_utterance("等会儿去吃火锅吧")
+        assert sess2.holds[-1] is False  # released after ignored mid-task speech
+        await backend2._on_speech_start()
         await backend2._handle_final_utterance("不对改成减法")
         assert sess2.holds[-1] is False  # released after routing
         await backend2.close()
 
         evs2 = [ev async for ev in backend2.events()]
-        calls = [ev for ev in evs2 if ev.kind == "tool_call"]
-        assert len(calls) == 1
-        assert calls[0].name == "operate"
-        assert calls[0].args == {"op": "amend", "intent": "用计算器算 2026 减 1024"}
+        calls2 = [ev for ev in evs2 if ev.kind == "tool_call"]
+        assert len(calls2) == 1
+        assert calls2[0].name == "operate"
+        assert calls2[0].args == {"op": "amend", "intent": "用计算器算 2026 减 1024"}
+        assert len(routed) == 2
 
-        # 3) Wake word while idle bypasses router completely (0 ms gate).
+        # 3) Optional wake word prefix while idle is stripped cleanly with 0 router calls.
         routed.clear()
         backend3 = LocalListenBackend(
             "sensevoice",
@@ -279,7 +289,7 @@ def test_local_listen_worker_pipeline_and_backpressure():
     asyncio.run(run())
 
 
-def test_router_timeout_is_generous_and_hints_when_followup():
+def test_router_timeout_is_generous_and_hints_when_busy():
     assert ROUTER_TIMEOUT_S >= 6.0
 
     async def run() -> None:
@@ -293,9 +303,8 @@ def test_router_timeout_is_generous_and_hints_when_followup():
             asr_factory=lambda _k, _d: FakeASR("换成深色的"),
             router_fn=slow_none,
         )
-        backend.bind_session(FakeSession(busy=False))
+        backend.bind_session(FakeSession(busy=True, app="系统设置", active_title="打开外观设置"))
         await backend.connect("sys", [])
-        backend.touch_interaction()  # inside follow-up window
         await backend._handle_final_utterance("换成深色的")
         await backend.close()
         evs = [e async for e in backend.events()]
@@ -348,3 +357,321 @@ def test_live_agent_forwards_quiet_hint_while_task_is_busy():
         assert len([e for e in emitted if e[0] == "live.activity"]) == 2
 
     asyncio.run(run())
+
+
+def _local_pair(router=None):
+    from freefall.live.agent import LiveAgent
+    from freefall.server.session import Session
+
+    s = Session(Config(provider="fake:demo", decider="local"))
+    backend = LocalListenBackend(
+        "sensevoice",
+        s.cfg,
+        vad_factory=lambda _: FakeVAD(),
+        asr_factory=lambda *_: FakeASR(""),
+        router_fn=router,
+    )
+    backend.bind_session(s)
+    agent = LiveAgent(s, backend, None, None)
+    return s, backend, agent
+
+
+@pytest.mark.parametrize("phrase", ["小V打开微信", "小微打开微信"])
+def test_wake_word_without_separator_bypasses_router(phrase):
+    async def run():
+        async def unexpected(*_):
+            pytest.fail("wake word sent to the router")
+
+        s, backend, _ = _local_pair(unexpected)
+        assert strip_wake_word(phrase) == (True, "打开微信")
+        assert not strip_wake_word("vivicurious")[0]
+        await backend._handle_final_utterance(phrase)
+        event = backend._events_q.get_nowait()
+        assert event.text == "打开微信" and not event.meta["routed_locally"]
+        await s.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "小微企业贷款现在很难",
+        "维维豆奶很好喝",
+        "小微发展很难",
+        "维维回来了没",
+        "小维找到工作了",
+        "威威把杯子打碎了",
+        "小微请假了",
+    ],
+)
+def test_everyday_chinese_prefix_is_not_mangled_and_routes_when_busy(phrase):
+    async def run():
+        seen: list[str] = []
+
+        async def router(text, _ctx):
+            seen.append(text)
+            return RouteDecision(0.05, "ignore")
+
+        s, backend, _ = _local_pair(router)
+        # Everyday words starting with 小微/维维/小维/威威 must never be stripped as a wake word,
+        # and during an active task they still go through the router rather than amending blindly.
+        assert strip_wake_word(phrase) == (False, phrase)
+        s.job = asyncio.create_task(asyncio.sleep(20))
+        try:
+            await backend._handle_final_utterance(phrase)
+            assert seen == [phrase]
+            events = []
+            while not backend._events_q.empty():
+                events.append(backend._events_q.get_nowait())
+            assert all(ev.kind == "activity" and not ev.active for ev in events)
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("phrase", ["维维，停下", "小微停下", "小V停下"])
+def test_wake_stop_bypasses_router_and_cancels_typed_job(phrase):
+    async def run():
+        async def unexpected(*_):
+            pytest.fail("emergency stop sent to the router")
+
+        s, backend, agent = _local_pair(unexpected)
+        s.live = agent
+        try:
+            await s.start("给表格改名字", user=True)
+            old = s.current
+            await backend._on_speech_start()
+            await backend._handle_final_utterance(phrase)
+            while not backend._events_q.empty():
+                await agent._on_event(backend._events_q.get_nowait())
+            assert old in s.stopped and s.job.done() and s.current is None
+            assert s._speech_hold_event.is_set()
+            assert not agent.tasks and not s.live_queue.snapshot()["items"]
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("op", ["amend", "cancel"])
+@pytest.mark.parametrize("queued", [False, True])
+def test_voice_changes_current_typed_job_and_preserves_waiting_manual_work(op, queued):
+    async def run():
+        s, backend, agent = _local_pair()
+        try:
+            title = "把会议改到周一"
+            if queued:
+                active = await s.enqueue_task(title, origin="user")
+                await asyncio.sleep(0)
+            else:
+                await s.start(title, user=True)
+            old, job = s.current, s.job
+            assert old is not None
+            ctx = backend._context_snapshot()
+            assert ctx["active_task"] == ctx["recent_task"] == title
+            manual = s.live_queue.add("保留后续任务", origin="user")
+            s.ledger.bind_task(manual.id)
+            result = await agent.tool_operate(op=op, intent="把会议改到周二")
+            assert result["ok"] and job.done() and old in s.stopped
+            assert s.describe(s.tasks.get(old))["state"] == "stopped"
+            if queued:
+                assert active.status == "cancelled"
+            assert manual.status in ("active", "queued") and s.ledger.is_task_valid(manual.id, manual.epoch)
+            if op == "amend":
+                replacement = s.live_queue.get(result["task_id"])
+                assert replacement.title == "把会议改到周二" and replacement.origin == "voice"
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("interrupt", ["stop", "cancel", "amend", "live.stop", "spoken_stop"])
+def test_late_router_cannot_revive_stopped_task(interrupt):
+    async def run():
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def router(*_):
+            entered.set()
+            await release.wait()
+            return RouteDecision(1.0, "new", "迟到的操作")
+
+        s, backend, agent = _local_pair(router)
+        s.live = agent
+        try:
+            await s.start("正在执行的任务", user=True)
+            before = s.voice_generation
+            old = asyncio.create_task(backend._handle_final_utterance("帮我看看"))
+            await entered.wait()
+            if interrupt == "stop":
+                await s.stop()
+            elif interrupt == "live.stop":
+                await s.live_stop()
+            elif interrupt == "spoken_stop":
+                await backend._handle_final_utterance("维维，停下")
+                while not backend._events_q.empty():
+                    await agent._on_event(backend._events_q.get_nowait())
+            else:
+                await agent.tool_operate(op=interrupt)
+            assert s.voice_generation > before
+            release.set()
+            await old
+            while not backend._events_q.empty():
+                ev = backend._events_q.get_nowait()
+                assert ev is None or ev.kind == "activity"
+            assert not s.live_queue.snapshot()["items"] and (interrupt == "live.stop" or s.current is None)
+        finally:
+            release.set()
+            await s.close()
+
+    asyncio.run(asyncio.wait_for(run(), 2))
+
+
+def test_stop_discards_already_routed_tool_and_instant_events():
+    async def run():
+        s, backend, agent = _local_pair()
+        await backend._handle_final_utterance("小微打开微信")
+        instant = backend._events_q.get_nowait()
+        await backend._handle_final_utterance("小V打开深色模式")
+        transcript, tool = backend._events_q.get_nowait(), backend._events_q.get_nowait()
+        assert tool.kind == "tool_call"
+        await s.stop()
+        for ev in (instant, transcript, tool):
+            await agent._on_event(ev)
+        await agent._tool(tool)
+        assert not agent.tasks and not s.tasks.list() and not s.live_queue.snapshot()["items"]
+        await s.close()
+
+    asyncio.run(run())
+
+
+def test_speech_hold_spans_slow_router_and_overlapping_utterances():
+    async def run():
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def router(*_):
+            entered.set()
+            await release.wait()
+            return RouteDecision(0.1, "ignore")
+
+        s, backend, _ = _local_pair(router)
+        s.job = asyncio.create_task(asyncio.sleep(20))
+        try:
+            await backend._on_speech_start()
+            waiter = asyncio.create_task(s.wait_speech_hold())
+            await asyncio.sleep(1.6)
+            assert not waiter.done()
+            old = asyncio.create_task(backend._handle_final_utterance("我想想看"))
+            await entered.wait()
+            assert s._speech_hold_until - time.monotonic() >= ROUTER_TIMEOUT_S
+            await backend._on_speech_start()
+            release.set()
+            await old
+            assert not s._speech_hold_event.is_set()
+            await backend._handle_final_utterance("嗯")
+            await asyncio.wait_for(waiter, 0.3)
+            await backend._on_speech_start()
+            await backend._handle_final_utterance("我想想看")
+            assert s._speech_hold_event.is_set()
+        finally:
+            await s.close()
+
+    asyncio.run(asyncio.wait_for(run(), 4))
+
+
+def test_speech_hold_waiter_honors_renewal_and_safety_timeout():
+    async def run():
+        s, _, _ = _local_pair()
+        s.set_speech_hold(True, timeout_s=0.1)
+        waiter = asyncio.create_task(s.wait_speech_hold(max_total_s=0.5))
+        await asyncio.sleep(0)
+        s.set_speech_hold(True, timeout_s=0.35)
+        await asyncio.sleep(0.16)
+        assert not waiter.done()
+        await asyncio.wait_for(waiter, 0.5)
+        assert s._speech_hold_event.is_set()
+        await s.close()
+
+    asyncio.run(run())
+
+
+def test_speech_hold_waiter_never_deadlocks_under_continuous_background_speech():
+    async def run():
+        s, _, _ = _local_pair()
+        s.set_speech_hold(True, timeout_s=0.2)
+        waiter = asyncio.create_task(s.wait_speech_hold(max_total_s=0.35))
+        renewing = True
+
+        async def chatter():
+            while renewing:
+                await asyncio.sleep(0.08)
+                s.set_speech_hold(True, timeout_s=0.2)
+
+        bg = asyncio.create_task(chatter())
+        try:
+            await asyncio.wait_for(waiter, 0.7)
+            assert s._speech_hold_event.is_set()
+        finally:
+            renewing = False
+            bg.cancel()
+            await asyncio.gather(bg, return_exceptions=True)
+            await s.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("action", ["live.stop", "stop", "escape", "user-input", "close"])
+def test_local_model_download_does_not_block_receive_and_can_be_cancelled(monkeypatch, action):
+    from freefall.server.session import HEADER
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        started, cancelled = asyncio.Event(), asyncio.Event()
+        calls, states = [], []
+
+        def blocked_download(*args, cancel, **kwargs):
+            calls.append(cancel)
+            loop.call_soon_threadsafe(started.set)
+            if cancel.wait(timeout=3):
+                loop.call_soon_threadsafe(cancelled.set)
+            return Path("unused"), Path("unused")
+
+        s, _, _ = _local_pair()
+        s.cfg.grounder = ""
+        monkeypatch.setitem(sys.modules, "sherpa_onnx", SimpleNamespace())
+        monkeypatch.setattr("freefall.live.local_listen.is_installed", lambda *_: False)
+        monkeypatch.setattr("freefall.live.local_listen.ensure_downloaded", blocked_download)
+
+        async def emit(kind, **kwargs):
+            if kind == "live.state":
+                states.append(kwargs)
+
+        s.emit = emit
+        start = json.dumps({"type": "live.start", "data": {"provider": "local-listen:sensevoice"}})
+        try:
+            await asyncio.wait_for(s.receive(start), 0.4)
+            await asyncio.wait_for(started.wait(), 1)
+            await s.receive(start)
+            await s.receive(HEADER.pack(2, 0.0, 1) + b"\0\0" * 200)
+            assert s.live is None and not s.audio and not states
+            await s.receive(json.dumps({"type": "client.state", "data": {"frontmost_app": "Finder"}}))
+            assert s.state["frontmost_app"] == "Finder"
+            if action == "stop":
+                await s.call("stop")
+            elif action == "close":
+                await s.close()
+            elif action == "live.stop":
+                await s.receive(json.dumps({"type": "live.stop", "data": {}}))
+            else:
+                await s.receive(json.dumps({"type": "computer.input.nack", "data": {"scope": action}}))
+            await asyncio.wait_for(cancelled.wait(), 0.5)
+            assert len(calls) == 1 and calls[0].is_set()
+            assert s.live is None and s._live_starting is None
+            assert [st["on"] for st in states] == ([] if action == "close" else [False])
+        finally:
+            if action != "close":
+                await s.close()
+
+    asyncio.run(asyncio.wait_for(run(), 2))

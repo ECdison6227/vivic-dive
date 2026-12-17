@@ -188,8 +188,8 @@ struct OverlayRootView: View {
                     .allowsHitTesting(false)
                 }
             }
-            // Dedicated Vivic pearlescent gradient AI cursor: shown in Background/Guide modes
-            // (hidden in Drive mode where the real macOS system cursor itself glides smoothly — never double cursors).
+            // Compact colorful hollow Computer-Use-style AI cursor: shown in Background/Guide/Dry-run modes
+            // (hidden in Drive mode where macOS draws the real system cursor on top of all overlays — never double cursors).
             if model.visible && !model.driveRealCursor && onThisScreen {
                 let pressScale: CGFloat = {
                     guard let r = model.ripple else { return 1.0 }

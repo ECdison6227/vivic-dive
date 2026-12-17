@@ -6,11 +6,12 @@ Plugs directly into `LiveAgent` (`LiveBackend`) over the existing WebSocket
 `instant` fast-path, and `operate` (`new` / `amend` / `cancel` / `stop`)
 queue orchestration are all reused without duplication.
 
-Audio stays strictly on this Mac: only utterances that pass local VAD, minimum
-duration/energy, and filler filtering are sent (as text only — never audio and
-never screenshots) to the user's already-configured single model key when an
-addressed-to-agent (`for_me`) or context-amend judgment is required. Ignored
-utterances are dropped silently with zero logging or telemetry.
+Audio stays strictly on this Mac: local VAD, minimum duration/energy, and
+filler filtering run on-device. When idle, recognized commands pass straight
+through with zero extra router round-trip (Skydive quiet-room experience);
+only mid-task barge-in utterances are routed with text-only context to decide
+`amend` / `cancel` / `stop` / `ignore`. Ignored utterances are dropped silently
+with zero logging or telemetry.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import sys
 import threading
 import time
 import uuid
+from collections import Counter
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,9 +51,9 @@ MIN_RMS_DBFS = -42.0  # drops faint distant TV / room murmur before ASR
 PARTIAL_INTERVAL_S = 0.35  # mid-task streaming emergency-stop peek cadence
 CONNECTOR_WAIT_S = 0.60
 FOLLOWUP_WINDOW_S = 12.0
-IDLE_THRESHOLD = 0.85
 ACTIVE_THRESHOLD = 0.60
 ROUTER_TIMEOUT_S = 6.5
+SPEECH_HOLD_S = ROUTER_TIMEOUT_S + 2.0
 MAX_QUEUE_CHUNKS = 64  # ~2.5 s of 40 ms chunks; drop oldest when overloaded
 
 _ROUTER_SYSTEM = (
@@ -250,7 +252,7 @@ class LocalListenBackend:
         self._session: Any = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._events_q: asyncio.Queue[LiveEvent | None] = asyncio.Queue()
-        self._audio_q: queue.Queue[list[float] | None] = queue.Queue(maxsize=MAX_QUEUE_CHUNKS)
+        self._audio_q: queue.Queue[tuple[int, list[float]] | None] = queue.Queue(maxsize=MAX_QUEUE_CHUNKS)
         self._stop_ev = threading.Event()
         self._worker: threading.Thread | None = None
         self._vad: VADEngine | None = None
@@ -261,6 +263,9 @@ class LocalListenBackend:
         self._last_task_t: float = -1e9
         self._partial_stop_sent: bool = False
         self._bg_tasks: set[asyncio.Task[Any]] = set()
+        self._speaking_generation: int | None = None
+        self._routing: Counter[int] = Counter()
+        self._handoff_generation: int | None = None
         self.dropped_chunks: int = 0
 
     def bind_session(self, session: Any) -> None:
@@ -272,15 +277,13 @@ class LocalListenBackend:
 
     def _emit_aura_progress(self, detail: str, phase: str = "thinking") -> None:
         s, loop = self._session, self._loop
-        if s is None or loop is None or loop.is_closed():
+        if s is None or loop is None or loop.is_closed() or self._stop_ev.is_set():
             return
         with suppress(RuntimeError):
             asyncio.run_coroutine_threadsafe(s.emit_aura(phase, intensity=0.55, detail=detail), loop)
 
-    async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
-        self._loop = asyncio.get_running_loop()
-        self._stop_ev.clear()
-
+    def _prepare_models(self) -> tuple[Path, Path]:
+        # Imports, disk probes and downloads all run off the socket loop.
         if self._vad_factory is None or self._asr_factory is None:
             try:
                 import sherpa_onnx  # noqa: F401
@@ -298,17 +301,20 @@ class LocalListenBackend:
                     pct = int(done * 100 / max(1, total))
                     self._emit_aura_progress(f"正在下载语音模型 {pct}%…")
 
-                vad_path, asr_dir = await asyncio.to_thread(
-                    ensure_downloaded,
+                return ensure_downloaded(
                     self.asr_key,
                     root=self._models_dir,
                     progress_cb=on_prog,
                     cancel=self._stop_ev,
                 )
-            else:
-                vad_path, asr_dir = ensure_downloaded(self.asr_key, root=self._models_dir)
-        else:
-            vad_path, asr_dir = Path("vad.onnx"), Path("asr")
+            return ensure_downloaded(self.asr_key, root=self._models_dir, cancel=self._stop_ev)
+        return Path("vad.onnx"), Path("asr")
+
+    async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
+        self._loop = asyncio.get_running_loop()
+        vad_path, asr_dir = await asyncio.to_thread(self._prepare_models)
+        if self._stop_ev.is_set():
+            raise asyncio.CancelledError
 
         self._emit_aura_progress("正在加载语音模型…")
         threads = 2 if self.asr_key == "sensevoice" else 4
@@ -318,6 +324,8 @@ class LocalListenBackend:
             lambda: (vad_factory(vad_path), asr_factory(self.asr_key, asr_dir))
         )
 
+        if self._stop_ev.is_set():
+            raise asyncio.CancelledError
         self._worker = threading.Thread(target=self._worker_loop, name="local-listen-asr", daemon=True)
         self._worker.start()
 
@@ -330,13 +338,13 @@ class LocalListenBackend:
         if not floats:
             return
         try:
-            self._audio_q.put_nowait(floats)
+            self._audio_q.put_nowait((self._generation, floats))
         except queue.Full:
             with suppress(queue.Empty):
                 self._audio_q.get_nowait()
                 self.dropped_chunks += 1
             with suppress(queue.Full):
-                self._audio_q.put_nowait(floats)
+                self._audio_q.put_nowait((self._generation, floats))
 
     async def send_frame(self, frame: Frame, note: str = "") -> bool:
         return False
@@ -395,11 +403,30 @@ class LocalListenBackend:
         if s is not None and hasattr(s, "set_speech_hold"):
             s.set_speech_hold(False)
 
-    def _push_event(self, ev: LiveEvent) -> None:
-        loop = self._loop
-        if loop is None or loop.is_closed():
+    @property
+    def _generation(self) -> int:
+        return getattr(self._session, "voice_generation", 0)
+
+    def _refresh_hold(self, generation: int) -> None:
+        if generation != self._generation or self._stop_ev.is_set():
             return
-        loop.call_soon_threadsafe(self._events_q.put_nowait, ev)
+        if self._is_busy() and hasattr(self._session, "set_speech_hold"):
+            self._session.set_speech_hold(True, timeout_s=SPEECH_HOLD_S)
+
+    def _release_if_quiet(self, generation: int) -> None:
+        if (
+            generation == self._generation
+            and generation != self._speaking_generation
+            and generation != self._handoff_generation
+            and not self._routing[generation]
+        ):
+            self._release_hold()
+
+    def _post(self, event: LiveEvent) -> None:
+        # The agent can be awaiting a socket write when a stop invalidates
+        # already-routed events. Carry the generation across that queue too.
+        event.meta["voice_generation"] = self._generation
+        self._events_q.put_nowait(event)
 
     def _schedule(self, coro: Awaitable[Any]) -> None:
         loop = self._loop
@@ -419,6 +446,8 @@ class LocalListenBackend:
         vad, asr = self._vad, self._asr
         if vad is None or asr is None:
             return
+        generation = self._generation
+        last_hold_t = 0.0
         ring: list[float] = []
         speech_buf: list[float] = []
         was_speaking = False
@@ -432,7 +461,7 @@ class LocalListenBackend:
                 txt = pending_text
                 pending_text = ""
                 pending_deadline = 0.0
-                self._schedule(self._handle_final_utterance(txt))
+                self._schedule(self._handle_final_utterance(txt, generation=generation))
 
         while not self._stop_ev.is_set():
             timeout = 0.1
@@ -447,7 +476,17 @@ class LocalListenBackend:
             if chunk is None:
                 break
 
-            ring.extend(chunk)
+            incoming, samples = chunk
+            if incoming != self._generation:
+                continue
+            if incoming != generation:
+                generation = incoming
+                vad.reset()
+                ring.clear()
+                speech_buf.clear()
+                pending_text = ""
+                was_speaking = self._partial_stop_sent = False
+            ring.extend(samples)
             while len(ring) >= VAD_WINDOW and not self._stop_ev.is_set():
                 frame = ring[:VAD_WINDOW]
                 del ring[:VAD_WINDOW]
@@ -458,13 +497,16 @@ class LocalListenBackend:
                     was_speaking = True
                     self._partial_stop_sent = False
                     speech_buf = list(frame)
-                    last_partial_t = self._clock()
-                    self._schedule(self._on_speech_start())
+                    last_hold_t = last_partial_t = self._clock()
+                    self._schedule(self._on_speech_start(generation))
                 elif speaking:
                     speech_buf.extend(frame)
                     if len(speech_buf) > SAMPLE_RATE * 4:
                         del speech_buf[: len(speech_buf) - SAMPLE_RATE * 4]
                     now = self._clock()
+                    if now - last_hold_t >= SPEECH_HOLD_S / 2 and self._loop is not None:
+                        last_hold_t = now
+                        self._loop.call_soon_threadsafe(self._refresh_hold, generation)
                     if (
                         not self._partial_stop_sent
                         and self._is_busy()
@@ -476,11 +518,10 @@ class LocalListenBackend:
                             partial_txt = clean_transcript(asr.decode(speech_buf))
                         except Exception:
                             partial_txt = ""
-                        if partial_txt and is_partial_stop(partial_txt):
+                        _, partial_body = strip_wake_word(partial_txt)
+                        if partial_body and is_partial_stop(partial_body):
                             self._partial_stop_sent = True
-                            self._push_event(
-                                LiveEvent("transcript_in", text=partial_txt, final=False, meta={"replace": True})
-                            )
+                            self._schedule(self._on_stop(partial_body, generation, final=False))
                 elif was_speaking:
                     was_speaking = False
 
@@ -492,44 +533,59 @@ class LocalListenBackend:
                     speech_buf = []
                     if self._partial_stop_sent:
                         self._partial_stop_sent = False
-                        self._schedule(self._on_quiet_release())
+                        self._schedule(self._on_quiet_release(generation))
                         continue
                     dur = len(seg) / SAMPLE_RATE
                     if dur < self._min_speech_s or _samples_rms_dbfs(seg) < self._min_rms_dbfs:
-                        self._schedule(self._on_quiet_release())
+                        self._schedule(self._on_quiet_release(generation))
                         continue
                     try:
                         raw = asr.decode(seg)
                     except Exception:
-                        self._schedule(self._on_quiet_release())
+                        self._schedule(self._on_quiet_release(generation))
                         continue
                     text = clean_transcript(raw)
                     if not text:
-                        self._schedule(self._on_quiet_release())
+                        self._schedule(self._on_quiet_release(generation))
                         continue
                     if pending_text:
-                        text = f"{pending_text} {text}".strip()
+                        if not is_stop(strip_wake_word(text)[1]):
+                            text = f"{pending_text} {text}".strip()
                         pending_text = ""
                         pending_deadline = 0.0
                     if ends_with_connector(text) and not self._is_busy() and dur < 12.0 and self._connector_wait_s > 0:
                         pending_text = text
                         pending_deadline = self._clock() + self._connector_wait_s
                     else:
-                        self._schedule(self._handle_final_utterance(text))
+                        self._schedule(self._handle_final_utterance(text, generation=generation))
 
         if pending_text and not self._stop_ev.is_set():
             flush_pending()
 
     # ------------------------------------------------------------ asyncio logic
-    async def _on_speech_start(self) -> None:
-        s = self._session
-        if s is not None and self._is_busy() and hasattr(s, "set_speech_hold"):
-            s.set_speech_hold(True, timeout_s=1.5)
-        await self._events_q.put(LiveEvent("activity", text="user", active=True))
+    async def _on_speech_start(self, generation: int | None = None) -> None:
+        generation = self._generation if generation is None else generation
+        if generation != self._generation or self._stop_ev.is_set():
+            return
+        self._speaking_generation = generation
+        self._refresh_hold(generation)
+        self._post(LiveEvent("activity", text="user", active=True))
 
-    async def _on_quiet_release(self) -> None:
-        self._release_hold()
-        await self._events_q.put(LiveEvent("activity", text="user", active=False, meta={"quiet": True}))
+    async def _on_quiet_release(self, generation: int) -> None:
+        if generation != self._generation:
+            return
+        self._speaking_generation = None
+        self._release_if_quiet(generation)
+        self._post(LiveEvent("activity", text="user", active=False, meta={"quiet": True}))
+
+    async def _on_stop(self, text: str, generation: int, *, final: bool) -> None:
+        if generation != self._generation or self._stop_ev.is_set():
+            return
+        self.touch_interaction()
+        if getattr(self._session, "live", None) is not None:
+            self._handoff_generation = generation
+        self._post(LiveEvent("transcript_in", text=text, final=final, meta={"replace": True, "routed_locally": True}))
+        await self._on_quiet_release(generation)
 
     def _context_snapshot(self) -> dict[str, Any]:
         s = self._session
@@ -546,9 +602,11 @@ class LocalListenBackend:
                 self._last_task_title = active_title
                 self._last_task_t = now
             elif getattr(s, "current", None) is not None:
-                active_title = str(getattr(s.current, "title", "") or "")[:120]
-                self._last_task_title = active_title
-                self._last_task_t = now
+                task = s.tasks.get(s.current)
+                if task is not None:
+                    active_title = task.title[:120]
+                    self._last_task_title = active_title
+                    self._last_task_t = now
         recent_title = active_title or (self._last_task_title if now - self._last_task_t <= 60.0 else "")
         busy = self._is_busy()
         last_activity = max(self._last_interaction_t, self._last_task_t)
@@ -587,79 +645,77 @@ class LocalListenBackend:
         except Exception:
             return None
 
-    async def _handle_final_utterance(self, text: str, *, woke_override: bool = False) -> None:
+    async def _handle_final_utterance(
+        self, text: str, *, woke_override: bool = False, generation: int | None = None
+    ) -> None:
+        generation = self._generation if generation is None else generation
+        if generation != self._generation or self._stop_ev.is_set() or getattr(self._session, "stopping", False):
+            return
+        self._speaking_generation = None
+        self._routing[generation] += 1
         try:
             ctx = self._context_snapshot()
             busy = ctx["busy"]
-            in_followup = ctx["in_followup"]
-
-            if busy and is_stop(text):
-                self.touch_interaction()
-                await self._events_q.put(
-                    LiveEvent("transcript_in", text=text, final=True, meta={"replace": True, "routed_locally": True})
-                )
-                await self._events_q.put(LiveEvent("activity", text="user", active=False, meta={"quiet": True}))
-                return
-
-            if (not busy and is_stop(text)) or is_filler_or_noise(text):
-                await self._on_quiet_release()
-                return
-
             woke, body = strip_wake_word(text)
-            if woke_override:
-                woke = True
+            woke = woke or woke_override
+            if is_stop(text) or (woke and is_stop(body)):
+                if busy:
+                    await self._on_stop(body or text, generation, final=True)
+                else:
+                    # Even an idle stop must fence a previous, undecided utterance.
+                    if hasattr(self._session, "invalidate_voice"):
+                        self._session.invalidate_voice()
+                    await self._on_quiet_release(self._generation)
+                return
             if woke:
                 self.touch_interaction()
                 if not body:
-                    await self._events_q.put(
-                        LiveEvent("activity", text="user", active=False, meta={"quiet": True, "detail": "在听"})
-                    )
+                    self._post(LiveEvent("activity", text="user", active=False, meta={"quiet": True, "detail": "在听"}))
                     return
                 text = body
+            if is_filler_or_noise(text):
+                await self._on_quiet_release(generation)
+                return
 
-            # Fast zero-router path when woke and not busy: delegate straight to instant or operate.
-            if woke and not busy:
+            # Quiet-room direct passthrough (Skydive style): when idle, any non-filler
+            # utterance goes straight to instant or the visual planner with zero extra
+            # router round-trip. Only mid-task barge-in calls the router to distinguish
+            # amend / cancel / stop / ignore.
+            if not busy:
+                self.touch_interaction()
                 await self._dispatch_intent(text, op="new", task=text, allow_instant=True)
                 return
 
-            # Fast zero-router path when already in an active follow-up window for safe instant reflexes.
-            if not busy and in_followup:
-                from .. import instant as _instant
-
-                if _instant.match(text, app=ctx["frontmost_app"]) is not None:
-                    self.touch_interaction()
-                    await self._dispatch_intent(text, op="new", task=text, allow_instant=True)
-                    return
-
             router = self._router_fn or self._default_route
+            self._refresh_hold(generation)
             decision = await router(text, ctx)
+            if generation != self._generation or self._stop_ev.is_set():
+                return
             if decision is None:
-                # Fail closed on idle when router cannot answer; if woke while busy, amend safely.
-                # During an active task or follow-up window, surface a brief hint under the cloud
-                # instead of silently swallowing the user's utterance on a transient timeout.
-                if woke and busy:
+                # While busy, amend directly if explicitly addressed; otherwise show a brief hint.
+                if woke:
                     await self._dispatch_intent(text, op="amend", task=text, allow_instant=False)
-                elif busy or in_followup:
-                    await self._events_q.put(
+                else:
+                    self._post(
                         LiveEvent(
                             "activity", text="user", active=False, meta={"quiet": True, "detail": "没听清，再说一次"}
                         )
                     )
-                else:
-                    await self._on_quiet_release()
                 return
 
-            threshold = 0.0 if woke else (ACTIVE_THRESHOLD if (busy or in_followup) else IDLE_THRESHOLD)
+            threshold = 0.0 if woke else ACTIVE_THRESHOLD
             if decision.op == "ignore" or decision.for_me < threshold:
-                await self._on_quiet_release()
+                self._post(LiveEvent("activity", text="user", active=False, meta={"quiet": True}))
                 return
 
             self.touch_interaction()
             if decision.op in ("stop", "cancel"):
-                await self._events_q.put(
+                if getattr(self._session, "live", None) is not None:
+                    self._handoff_generation = generation
+                self._post(
                     LiveEvent("transcript_in", text=text, final=True, meta={"replace": True, "routed_locally": True})
                 )
-                await self._events_q.put(
+                self._post(
                     LiveEvent(
                         "tool_call",
                         call_id=f"loc_{uuid.uuid4().hex[:10]}",
@@ -673,7 +729,10 @@ class LocalListenBackend:
             allow_instant = decision.op == "new" and not busy
             await self._dispatch_intent(text, op=decision.op, task=rewritten, allow_instant=allow_instant)
         finally:
-            self._release_hold()
+            self._routing[generation] -= 1
+            if not self._routing[generation]:
+                del self._routing[generation]
+            self._release_if_quiet(generation)
 
     async def _dispatch_intent(self, spoken: str, *, op: str, task: str, allow_instant: bool) -> None:
         if allow_instant:
@@ -685,17 +744,19 @@ class LocalListenBackend:
                 st = getattr(s, "state", {}) or {}
                 app_name = st.get("frontmost_app") or getattr(s, "target_app", None)
             if _instant.match(spoken, app=app_name if isinstance(app_name, str) else None) is not None:
-                await self._events_q.put(
+                self._post(
                     LiveEvent("transcript_in", text=spoken, final=True, meta={"replace": True, "routed_locally": False})
                 )
                 return
 
+        # Keep the old job paused across the transcript/tool queue until
+        # the agent actually cancels it. A timeout still bounds the handoff.
+        if op == "amend" and getattr(self._session, "live", None) is not None:
+            self._handoff_generation = self._generation
         self._last_task_title = task[:120]
         self._last_task_t = self._clock()
-        await self._events_q.put(
-            LiveEvent("transcript_in", text=spoken, final=True, meta={"replace": True, "routed_locally": True})
-        )
-        await self._events_q.put(
+        self._post(LiveEvent("transcript_in", text=spoken, final=True, meta={"replace": True, "routed_locally": True}))
+        self._post(
             LiveEvent(
                 "tool_call",
                 call_id=f"loc_{uuid.uuid4().hex[:10]}",

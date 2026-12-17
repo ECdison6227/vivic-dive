@@ -75,7 +75,7 @@ public struct VivicCloudShape: Shape {
     }
 }
 
-/// Official Vivic pearlescent 4-stop brand gradient + inner bloom + silk sheen (shared by Cloud & Cursor).
+/// Official Vivic pearlescent 4-stop brand gradient + inner bloom + silk sheen (used by Cloud & trails).
 public enum VivicBrandStyle {
     public static let mint = Color(hex: 0x12D8CF)
     public static let sky = Color(hex: 0x4FB6F4)

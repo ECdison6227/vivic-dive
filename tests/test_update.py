@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import plistlib
 import sys
 from pathlib import Path
 from unittest.mock import Mock
@@ -23,6 +24,15 @@ from freefall.cli import build_parser, main  # noqa: E402
 from freefall.update import Feed, UpdateError  # noqa: E402
 
 DMG = b"fake dmg bytes " * 1000
+
+
+def test_vivic_release_feed_and_app_version():
+    prod = update.default_feed({})
+    assert prod.releases_api == "https://api.github.com/repos/ECdison6227/vivic-dive/releases?per_page=20"
+    assert prod.releases_page == "https://github.com/ECdison6227/vivic-dive/releases"
+    info = plistlib.loads((Path(__file__).parents[1] / "app/Resources/Freefall-Info.plist").read_bytes())
+    assert info["CFBundleIdentifier"] == "ai.freefall.app"
+    assert update.parse_version(info["CFBundleShortVersionString"]) >= (0, 7, 2)
 
 
 @pytest.fixture

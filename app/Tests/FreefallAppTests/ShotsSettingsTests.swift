@@ -1,6 +1,34 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import FreefallApp
+
+@MainActor
+@Test func reopenSelectsSettingsUntilSetupIsComplete() {
+    let state = onboardingState()
+    state.provider = "OpenAI-Compatible"
+    state.openaiCompatibleBaseURL = "https://vision.example.org/v1"
+    state.keyIsSaved = { _ in true }
+    state.onboarded = false
+    #expect(AppWindows.reopenWindow(for: state) == "settings")
+    state.onboarded = true
+    state.keyIsSaved = { _ in false }
+    #expect(AppWindows.reopenWindow(for: state) == "settings")
+    state.keyIsSaved = { _ in true }
+    #expect(AppWindows.reopenWindow(for: state) == nil)
+}
+
+@MainActor
+@Test func settingsFitShortScreensWithOptionalVoice() {
+    _ = NSApplication.shared
+    let state = onboardingState()
+    state.live = true
+    let host = NSHostingController(rootView: SettingsView(state: state))
+    let size = host.sizeThatFits(in: CGSize(width: 480, height: 900))
+    #expect(size.width == 480)
+    #expect(size.height <= 640 && size.height >= 420)
+    #expect(host.sizeThatFits(in: CGSize(width: 480, height: 520)).height <= 520)
+}
 
 /// Settings kept in memory, so the test touches no file in ~/Library/Preferences.
 private final class MemoryDefaults: UserDefaults {

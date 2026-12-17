@@ -35,16 +35,18 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                header
-                visionCard
-                voiceCard
-                preferencesCard
-                permissionsRow
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    header
+                    visionCard
+                    voiceCard
+                    preferencesCard
+                    permissionsRow
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, 26)
+                .padding(.bottom, 16)
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 26)
-            .padding(.bottom, 16)
 
             Divider().overlay(P.hairline)
 
@@ -53,7 +55,7 @@ struct SettingsView: View {
                 .padding(.vertical, 12)
         }
         .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(minHeight: 420, idealHeight: 640, maxHeight: 640)
         .background(P.surface)
         .tint(P.canopy)
         .onAppear {
@@ -196,7 +198,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("敏感操作前弹窗确认（发消息、删除、支付）", isOn: $state.confirmRisky)
                 .font(T.body)
-            Toggle("教学/后台模式显示虚拟光标（前台操控始终使用真鼠标平滑移动）", isOn: $state.showBuddy)
+            Toggle("教学/后台模式显示彩色 AI 指针（前台操控使用真鼠标配彩色拖尾）", isOn: $state.showBuddy)
                 .font(T.body)
             HStack {
                 Text("本机语音识别模型")

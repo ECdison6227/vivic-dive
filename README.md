@@ -11,11 +11,11 @@
   <a href="https://github.com/ECdison6227/vivic-live"><img src="https://img.shields.io/badge/Optional%20Voice-Vivic%20Live-4FB6F4" alt="Optional Vivic Live"></a>
 </p>
 
-### 核心特性（v0.7.1）
+### 核心特性（v0.7.2）
 
 - **单 Key 极简上手，开箱即用**：只需填写 **1 组** 视觉模型接口地址与 API Key（支持兼容 OpenAI 格式的旗舰视觉模型，如 `qwen4-max`、`DeepSeek-V4.1-Flash` 或百炼模型；注：密集连续点击场景下优先选高准确度旗舰模型，`qwen3-vl-plus` 关思考后在密集按钮上不建议作为主力），无需第二把语音密钥；自动为国产推理模型关闭默认思考链，连续无变化时才自动单轮开启深度推理兜底。
-- **复合指令前置抢跑 + 快捷键批处理**：收到「打开某已知应用，然后……」类用户或语音复合任务时（排除「下载 / 设置 / 浏览器 / 预览 / 邮件 / 音乐」等中英文易歧义词、含否定/撤回/疑问的句子、复合产品名、文件名及非用户 MCP 委派，当前仅在 macOS 启用），在视觉模型第 1 轮回包前先通过安全门把目标应用唤起并确认前台与截图刷新，省去首轮干等；同时优化微信（`Cmd+F` 搜人先核对再进聊天）、飞书/Slack（`Cmd+K` 快速切换）与系统设置（`Cmd+F` + `Cmd+A`）的 macOS 快捷键批处理。
-- **本机开源持续监听 + 语境门控**：基于 `sherpa-onnx`（Apache-2.0）+ `Silero VAD`（MIT）+ `SenseVoice-Small` / `Qwen3-ASR-0.6B`（Apache-2.0），干活时麦克风保持持续监听、不压低系统音乐音量（音频全程留在本机，首次使用自动从国内镜像按单文件下载并校验 SHA-256；≥14 GB 内存默认高精度 `Qwen3-ASR-0.6B`，8 GB 默认轻快 `SenseVoice-Small`）。听到开口瞬间暂缓派发下一次点击（最长 1.5 秒），支持分级中文急停词（流式中途仅对「停下 / 别动 / 停停停」等无歧义急停词即时拦截，「暂停 / 停一下」等整句说完判断）与实体 `Esc × 2` 双重急停；复用同一把视觉模型 Key 的纯文本门控（不传图）自动区分自言自语、聊天与对助手的指令，并在插话改口时合并上一句上下文。如需 AI 开口连续语音对话，可在设置中展开选配 [Vivic Live](https://github.com/ECdison6227/vivic-live)。
+- **中文打开指令与快捷键**：单独说「打开微信」可直接启动应用。「打开微信找小王」「打开蓝牙」等指令会整句交给视觉模型判断。保留微信（`Cmd+F` 搜人先核对再进聊天）、飞书/Slack（`Cmd+K` 快速切换）与系统设置（`Cmd+F` + `Cmd+A`）的 macOS 快捷键批处理。
+- **本机开源持续监听 + 安静直通（Skydive 体验）**：基于 `sherpa-onnx`（Apache-2.0）+ `Silero VAD`（MIT）+ `SenseVoice-Small` / `Qwen3-ASR-0.6B`（Apache-2.0），干活时麦克风保持持续监听、不压低系统音乐音量（音频全程留在本机，首次使用自动从国内镜像按单文件下载并校验 SHA-256；≥14 GB 内存默认高精度 `Qwen3-ASR-0.6B`，8 GB 默认轻快 `SenseVoice-Small`）。空闲状态下无需喊唤醒词，过滤掉「嗯 / 啊 / 哈哈」等语气词后 0 额外延迟直通执行；仅在任务执行中途插话时调用纯文本路由判断改口或取消，并在说话与判断期间暂缓点击（带累计上限防卡死），支持分级中文急停词（流式中途仅对「停下 / 别动 / 停停停」等无歧义急停词即时拦截，「暂停 / 停一下」等整句说完判断）与实体 `Esc × 2` 双重急停。如需 AI 开口连续语音对话，可在设置中展开选配 [Vivic Live](https://github.com/ECdison6227/vivic-live)。
 - **极简顶部云朵 + 真光标可见滑行**：去掉底部字幕条，仅在菜单栏区域保留顶部 Vivic 云朵（有刘海机型自动贴在刘海右侧）及其下方 2.5 秒自动收起的单行轻提示（鼠标穿透）；任务进行中悬停云朵显示停止图标、点击即停止，空闲点击打开输入框。前台操控模式下，点击及辅助功能 `#N` 按钮均先沿最小急动度微弧平滑滑行系统真光标（短距 0.12 秒起、中长距最慢 0.40 秒，配合 60 Hz 渐细拖尾与双描边点击波纹，用户触碰鼠标瞬间在点击前原子让权），打开应用与快捷键保持直接执行。
 - **macOS 旗舰打磨 + Windows 协议兼容（实验预览）**：旗舰体验面向 macOS 14+（Apple Silicon 独立 `.dmg` 安装包内置 Python 运行环境与 `sherpa-onnx`）；Windows 端保留协议与无头客户端兼容及 CI 测试（未做实机桌面 UI 验收，标记为实验预览）。
 
@@ -485,7 +485,7 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 **The app says it cannot find its brain.** Run `make app` in the Freefall folder (it records where the brain lives), then click Retry. `make doctor` explains anything else that is missing.
 
-**Windows or Linux?** In preview. Freefall runs on macOS 14 or later, and v0.2.0 adds a Windows preview (an MSI installer, not signed yet) and a Linux preview (an AppImage for X11 and Wayland), on the [releases page](https://github.com/walidboulanouar/freefall/releases). Both still need more testing on real machines, so expect rough edges and please report what you find.
+**Windows or Linux?** Vivic Dive currently ships macOS 14+ Apple Silicon builds on the [releases page](https://github.com/ECdison6227/vivic-dive/releases). Windows is available as a source-level experimental protocol preview (`scripts/run_windows.ps1`); prebuilt Windows/Linux installers are not yet published.
 
 ## Roadmap
 
