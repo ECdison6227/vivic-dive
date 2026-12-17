@@ -149,6 +149,8 @@ _PARTIAL_STOP_WORDS = {
     _norm(w)
     for w in (
         "停下",
+        "停下别动",
+        "别动停下",
         "停下来",
         "停手",
         "快停",
@@ -163,12 +165,119 @@ _PARTIAL_STOP_WORDS = {
         "abort",
     )
 }
+_STOP_WORDS |= {_norm("停下别动"), _norm("别动停下")}
+
+_CJK_SPACE = re.compile(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])")
+_ZH_POLITE_PREFIX = re.compile(r"^(?:请|帮我|麻烦|小v|小微|小维|vivic)+\s*")
+
+
+def _norm_stop(text: str) -> str:
+    s = _norm(clean_transcript(text))
+    s = _TRAIL.sub("", _LEAD.sub("", s)).strip()
+    s = _CJK_SPACE.sub("", s)
+    return _ZH_POLITE_PREFIX.sub("", s).strip()
+
+
+_WAKE_RE = re.compile(
+    r"^\s*(?:(?:喂|嗨|嘿|你好|hey|hi|ok|okay)[\s,，!！。、]*)?"
+    r"(?:小\s*[vV微维]|vivic|维维|威威)"
+    r"(?:[\s,，!！。、:：]+(.*)|\s*)$",
+    re.I,
+)
+
+_FILLER_WORDS = {
+    "嗯",
+    "嗯嗯",
+    "啊",
+    "啊啊",
+    "哦",
+    "哦哦",
+    "额",
+    "呃",
+    "哼",
+    "唉",
+    "诶",
+    "欸",
+    "哎",
+    "哎呀",
+    "哎哟",
+    "哟",
+    "哇",
+    "哈哈",
+    "哈哈哈",
+    "哈哈哈哈",
+    "呵呵",
+    "嘿嘿",
+    "嘻嘻",
+    "好的",
+    "好吧",
+    "行",
+    "行吧",
+    "好",
+    "是",
+    "是的",
+    "对",
+    "对对",
+    "谢谢",
+    "没事",
+    "没关系",
+    "卧槽",
+    "我靠",
+    "喂",
+    "喂你好",
+    "喂妈",
+    "喂爸",
+    "ok",
+    "okay",
+    "uh",
+    "um",
+    "hmm",
+    "hm",
+    "yeah",
+    "yep",
+    "nope",
+    "oh",
+    "ah",
+}
+
+_CONNECTOR_SUFFIXES = ("然后", "那个", "就是", "而且", "还有", "但是", "不过", "所以", "接着", "顺便")
+
+
+def strip_wake_word(text: str) -> tuple[bool, str]:
+    """Return `(matched, remainder)` when the utterance begins with a Vivic wake word."""
+    cleaned = clean_transcript(text)
+    if not cleaned:
+        return False, ""
+    m = _WAKE_RE.match(cleaned)
+    if not m:
+        return False, cleaned
+    rest = (m.group(1) or "").strip()
+    return True, rest
+
+
+def is_filler_or_noise(text: str) -> bool:
+    """True for brief interjections, laughter, and phone greetings that never address the agent."""
+    s = _CJK_SPACE.sub("", _norm(clean_transcript(text)))
+    if not s:
+        return True
+    if s in _FILLER_WORDS:
+        return True
+    if len(s) == 1 and s not in _STOP_WORDS:
+        return True
+    if len(s) <= 6 and len(set(s)) == 1 and s[0] in ("哈", "呵", "嗯", "啊", "哦", "额", "呃", "唉"):
+        return True
+    return False
+
+
+def ends_with_connector(text: str) -> bool:
+    """True when a Chinese utterance ends on a hesitation/conjunction, suggesting the speaker isn't done."""
+    s = _CJK_SPACE.sub("", _norm(clean_transcript(text)))
+    return bool(s) and s.endswith(_CONNECTOR_SUFFIXES)
 
 
 def is_partial_stop(text: str) -> bool:
     """True only for unmistakable emergency stop words safe during streaming partials."""
-    s = _norm(clean_transcript(text))
-    s = _TRAIL.sub("", _LEAD.sub("", s)).strip()
+    s = _norm_stop(text)
     if s in _PARTIAL_STOP_WORDS:
         return True
     if len(s) in (2, 3) and len(set(s)) == 1 and s[0] == "停":
@@ -178,8 +287,7 @@ def is_partial_stop(text: str) -> bool:
 
 
 def is_stop(text: str) -> bool:
-    s = _norm(clean_transcript(text))
-    s = _TRAIL.sub("", _LEAD.sub("", s)).strip()
+    s = _norm_stop(text)
     if s in _STOP_WORDS:
         return True
     # "停停" / "停停停" (Chinese without spaces)

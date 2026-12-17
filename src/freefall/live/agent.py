@@ -391,7 +391,8 @@ class LiveAgent:
             self.loops.append(asyncio.create_task(self._frames()))
         else:
             self.loops.append(asyncio.create_task(self._context_sync()))
-        await self.s.emit_aura("listening", intensity=0.55, detail="全双工语音已连接")
+        is_local = bool(getattr(self.backend, "is_local_only_voice", False))
+        await self.s.emit_aura("listening", intensity=0.55, detail="持续聆听已开启" if is_local else "全双工语音已连接")
 
     async def _context_sync(self) -> None:
         """For text-first full-duplex voice backends (Vivic Live), push a compact
@@ -559,7 +560,8 @@ class LiveAgent:
                     if tid is not None:
                         await s.cancel_queued_task(tid, reason="远端取消委托", notify_live=False)
         elif ev.kind == "transcript_in":
-            self.user_text = (self.user_text + ev.text) if not ev.final else ev.text
+            replace = bool(ev.meta.get("replace"))
+            self.user_text = ev.text if (ev.final or replace) else (self.user_text + ev.text)
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
             clean_utt = self.user_text.strip()
@@ -587,7 +589,13 @@ class LiveAgent:
                 s.ledger.begin_utterance(is_revision=False)
                 # Zero-LLM fast-path for safe reversible commands (<15ms vs ~1.8s remote LLM tool_call).
                 # Deduplicated via utterance_rev so Vivic Live's follow-up operate call never double-fires.
-                if getattr(self.backend, "is_orchestrated_voice", False) and not s.turn_busy() and not s.stopping:
+                routed_locally = bool(ev.meta.get("routed_locally"))
+                if (
+                    not routed_locally
+                    and getattr(self.backend, "is_orchestrated_voice", False)
+                    and not s.turn_busy()
+                    and not s.stopping
+                ):
                     from .. import instant as _instant
 
                     front = s.state.get("frontmost_app")
@@ -648,7 +656,12 @@ class LiveAgent:
                 self.user_text = ""
                 await s.emit_aura("listening", intensity=0.85, detail="正在聆听")
             else:
-                await s.emit_aura("thinking", intensity=0.6, detail="理解中")
+                if ev.meta.get("quiet"):
+                    detail = str(ev.meta.get("detail") or "")
+                    if not s.turn_busy():
+                        await s.emit_aura("listening", intensity=0.45, detail=detail)
+                else:
+                    await s.emit_aura("thinking", intensity=0.6, detail="理解中")
             await s.emit("live.activity", who="user", active=ev.active)
         elif ev.kind == "interrupted":
             # Discard the partial reply before either turn_complete or the next reply arrives.

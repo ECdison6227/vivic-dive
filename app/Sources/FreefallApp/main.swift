@@ -94,7 +94,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.overlay.model.followPointer = state.followCursor
         state.overlay.model.auraSetting = state.auraIntensity
         state.overlay.model.onCloudTap = { [weak self] in
-            DispatchQueue.main.async { self?.openCommandBox() }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let busy = self.state.current != nil || self.state.session?.busy == true
+                if busy {
+                    self.state.stop()
+                } else {
+                    self.openCommandBox()
+                }
+            }
         }
         state.overlay.show()
 

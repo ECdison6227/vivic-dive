@@ -11,12 +11,19 @@
   <a href="https://github.com/ECdison6227/vivic-live"><img src="https://img.shields.io/badge/Optional%20Voice-Vivic%20Live-4FB6F4" alt="Optional Vivic Live"></a>
 </p>
 
-### 核心特性（v0.6.0）
+### 核心特性（v0.7.0）
 
 - **单 Key 极简上手，开箱即用**：只需填写 **1 组** 视觉模型接口地址与 API Key（支持兼容 OpenAI 格式的旗舰视觉模型，如 `qwen4-max`、`DeepSeek-V4.1-Flash` 或百炼模型；注：密集连续点击场景下优先选高准确度旗舰模型，`qwen3-vl-plus` 关思考后在密集按钮上不建议作为主力），无需第二把语音密钥；自动为国产推理模型关闭默认思考链，连续无变化时才自动单轮开启深度推理兜底。
-- **本机离线中文语音 + Skydive 极简字幕**：内置 Apple Silicon 原生端侧中文语音识别（`SFSpeechRecognizer`，点一下开始说话、说完停顿自动执行，无需长按快捷键，也无需云端语音 Key；若系统尚未启用中文离线听写，界面会直接提示在「系统设置 → 键盘 → 听写」开启或改用打字），支持分级中文急停词（流式中途仅对「停下 / 别动 / 停停停」等无歧义急停词即时拦截，「暂停 / 停一下」等整句说完判断，防止误杀「暂停音乐」）与实体 `Esc × 2` 双重急停；默认以屏幕底部轻量字幕条与圈注反馈，不啰嗦念稿。如需全双工连续语音通话，可在设置中一键展开选配 [Vivic Live](https://github.com/ECdison6227/vivic-live)。
-- **真光标平滑弧线 + AX/Set-of-Mark 精准操控**：前台操控模式直接驱动 macOS 系统真光标沿最小急动度微弧平滑移动（自动避让屏幕触发角与程序坞边缘，用户触碰鼠标或键盘瞬间在点击前原子让权），告别“双光标瞬移”；结合全屏前台应用辅助功能 `#N` 控件表与离屏青色 Set-of-Mark 编号框，以及 `Cmd+T / Cmd+L / Cmd+Tab` 等原生快捷键连招。
-- **macOS 旗舰打磨 + Windows 协议兼容（实验预览）**：旗舰体验面向 macOS 14+（Apple Silicon 独立 `.dmg` 安装包内置 Python 运行环境）；Windows 端保留协议与无头客户端兼容及 CI 测试（未做实机桌面 UI 验收，标记为实验预览）。
+- **本机开源持续监听 + 语境门控**：基于 `sherpa-onnx`（Apache-2.0）+ `Silero VAD`（MIT）+ `SenseVoice-Small` / `Qwen3-ASR-0.6B`（Apache-2.0），干活时麦克风保持持续监听、不压低系统音乐音量（音频全程留在本机，首次使用自动从国内镜像按单文件下载并校验 SHA-256；≥14 GB 内存默认高精度 `Qwen3-ASR-0.6B`，8 GB 默认轻快 `SenseVoice-Small`）。听到开口瞬间暂缓派发下一次点击（最长 1.5 秒），支持分级中文急停词（流式中途仅对「停下 / 别动 / 停停停」等无歧义急停词即时拦截，「暂停 / 停一下」等整句说完判断）与实体 `Esc × 2` 双重急停；复用同一把视觉模型 Key 的纯文本门控（不传图）自动区分自言自语、聊天与对助手的指令，并在插话改口时合并上一句上下文。如需 AI 开口连续语音对话，可在设置中展开选配 [Vivic Live](https://github.com/ECdison6227/vivic-live)。
+- **极简顶部云朵 + 真光标可见滑行**：去掉底部字幕条，仅在菜单栏区域保留顶部 Vivic 云朵（有刘海机型自动贴在刘海右侧）及其下方 2.5 秒自动收起的单行轻提示（鼠标穿透）；任务进行中悬停云朵显示停止图标、点击即停止，空闲点击打开输入框。前台操控模式下，点击及辅助功能 `#N` 按钮均先沿最小急动度微弧平滑滑行系统真光标（短距 0.12 秒起、中长距最慢 0.40 秒，配合 60 Hz 渐细拖尾与双描边点击波纹，用户触碰鼠标瞬间在点击前原子让权），打开应用与快捷键保持直接执行。
+- **macOS 旗舰打磨 + Windows 协议兼容（实验预览）**：旗舰体验面向 macOS 14+（Apple Silicon 独立 `.dmg` 安装包内置 Python 运行环境与 `sherpa-onnx`）；Windows 端保留协议与无头客户端兼容及 CI 测试（未做实机桌面 UI 验收，标记为实验预览）。
+
+### 开源语音模型与组件署名
+
+- **sherpa-onnx**（k2-fsa）：Apache-2.0 License
+- **Silero VAD**（snakers4 / onnx-community）：MIT License
+- **Qwen3-ASR-0.6B**（Alibaba Qwen）：Apache-2.0 License
+- **SenseVoice-Small**（FunAudioLLM / FunASR）：FunASR MODEL_LICENSE（商业使用允许并保留本署名）
 
 ### 快速上手（Vivic Dive）
 
@@ -102,7 +109,7 @@ flowchart LR
   </picture>
 </p>
 
-- **Native macOS app.** A menu-bar app with click-to-talk on-device Apple Speech recognition in single-key mode (or optional hold-to-talk shortcut), real system-cursor smooth control in Drive mode with a bottom caption bar, and four input modes: Dry-run, Background (works inside another app while your pointer stays put), Drive, and Guide (explains, points and draws, never acts). See [The macOS app](#the-macos-app).
+- **Native macOS app.** A menu-bar app with local open-source continuous listening (`sherpa-onnx` + Silero VAD + SenseVoice/Qwen3-ASR) in single-key mode, a single top-menu-bar Vivic cloud presence (no bottom caption bar), visible smooth real-cursor glide with trail and click ripples in Drive mode, and four input modes: Dry-run, Background, Drive, and Guide (explains, points and draws, never acts). See [The macOS app](#the-macos-app).
 - **Spoken replies, off by default.** Answers are written on screen. Turn on Speak replies (Settings > Voice) and every reply is spoken as it arrives, on your Mac with no key and no network. An OpenAI voice is optional. The talk shortcut (⌃Space by default) or Esc stops it at once.
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. Or your ChatGPT plan, with no API key, through the Codex CLI you already signed in with. No vendor SDKs; every adapter is a thin HTTP client.
 - **Continuous screen.** ScreenCaptureKit capture that only sends changed frames, downscaled and timestamped. Retina and multi-display aware. Hide any app from capture with `--exclude-app <bundle id>`.
@@ -245,7 +252,7 @@ The on-device Canary model uses this setting for English (`en`), French (`fr`), 
 | Screen Recording | frames for the model |
 | Accessibility | pressing buttons, focusing fields and inserting text; posting input; noticing when you touch the mouse or keyboard |
 | Microphone | click-to-talk on-device dictation (listens until ~1.25 s of silence or click to stop), push-to-talk shortcut, or optional Live mode |
-| Speech Recognition | Apple Silicon on-device Chinese/English dictation (`SFSpeechRecognizer`, audio stays on Mac) |
+| Speech Recognition | Local open-source continuous listening (`sherpa-onnx` + Silero VAD + SenseVoice-Small / Qwen3-ASR-0.6B, audio stays on Mac) |
 | Input Monitoring | only if macOS refuses the listen-only input tap without it |
 
 If screen capture cannot start, the overlay says why. Check Screen Recording for Freefall under System Settings > Privacy & Security; after granting it, quit and reopen Freefall, since macOS applies the permission only to a new launch. In Private mode, select an app and keep its window visible on the current desktop, then reconnect. Private mode never falls back to sharing your whole display.

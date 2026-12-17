@@ -260,6 +260,18 @@ final class AppState: ObservableObject {
     var brainHealth: (Bool) -> Void = { _ in }
     /// The popover's "Download…" on the update note (set by the app delegate).
     var openUpdate: () -> Void = {}
+    /// Open-source local continuous-listening ASR model choice: "auto" | "sensevoice" | "qwen3-asr".
+    @Published var localASRModel: String {
+        didSet {
+            defaults.set(localASRModel, forKey: "localASRModel")
+            if localListenActive && oldValue != localASRModel {
+                setLocalListen(false)
+                setLocalListen(true)
+            }
+        }
+    }
+    /// True when the active always-on stream is the local open-source `local-listen` backend (not cloud Vivic Live).
+    @Published var localListenActive: Bool = false
     /// "Voice stays on this Mac": speech-to-text on a local Whisper server (README: Voice that stays on your Mac).
     @Published var voiceLocal: Bool { didSet { defaults.set(voiceLocal, forKey: "voiceLocal") } }
     /// Spoken language, ISO 639-1 ("" = detect).
@@ -394,8 +406,7 @@ final class AppState: ObservableObject {
     var forcedMode: InputMode?
     var session: ClientSession?
     let mic = MicStreamer()
-    let onDeviceDictation = OnDeviceDictation()
-    var usingOnDeviceDictation = false
+    var cloudLiveActive: Bool { live && !localListenActive }
     var audioSeq: UInt32 = 0
     var confirmStarted: [String: Date] = [:]
     /// The brain session task and command ids belong to (set on connect).
@@ -448,6 +459,7 @@ final class AppState: ObservableObject {
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
+        localASRModel = d.string(forKey: "localASRModel") ?? "auto"
         voiceLocal = d.bool(forKey: "voiceLocal")
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
@@ -831,11 +843,15 @@ final class AppState: ObservableObject {
             let queued = self.pendingText
             self.pendingText.removeAll()
             queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
-            // A reconnect keeps Live on, unless the voice now stays on this Mac.
-            if self.live && !self.voiceKeptLocal && !self.voiceStaysLocal {
-                s.startLive(provider: LiveProviders.forApp(self.liveProvider))
-            } else if self.live {
-                self.endLive(notify: false)
+            // A reconnect keeps local continuous listening or cloud Live active.
+            if self.live {
+                if self.localListenActive {
+                    s.startLive(provider: "local-listen:\(self.localASRModel)")
+                } else if !self.voiceKeptLocal && !self.voiceStaysLocal {
+                    s.startLive(provider: LiveProviders.forApp(self.liveProvider))
+                } else {
+                    self.endLive(notify: false)
+                }
             }
         }
         s.events.disconnected = { [weak self, weak s] why in
@@ -852,7 +868,9 @@ final class AppState: ObservableObject {
                 self.liveDetail = err
                 if !l.on && self.live { self.endLive(notify: false, keepError: true) }
             } else if l.on {
-                self.liveDetail = "已连接 · 直接说话，随时打断"
+                let isLocal = l.provider?.hasPrefix("local-listen") == true
+                self.liveDetail = isLocal ? "本机持续聆听中 · 直接说话，随时打断" : "已连接 · 直接说话，随时打断"
+                if !isLocal { self.localListenActive = false }
             } else {
                 if self.live { self.endLive(notify: false) } else { self.liveDetail = nil }
             }
@@ -973,9 +991,47 @@ final class AppState: ObservableObject {
 
     /// Live on: the mic streams continuously to the live model, which watches
     /// the screen and acts through the same safety gate and modes.
+    /// Start or stop local open-source continuous listening (`sherpa-onnx` + Silero VAD + SenseVoice/Qwen3-ASR).
+    /// Uses plain `MicStreamer` (no VPIO) so macOS does not duck the user's music or videos while silent.
+    func setLocalListen(_ on: Bool) {
+        if on == localListenActive { return }
+        if !on {
+            endLive(notify: true)
+            return
+        }
+        guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
+        if live && !localListenActive { endLive(notify: true) }
+        if listening { stopListening() }
+        mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
+        mic.onChunk = { [weak self] c in
+            guard let self, self.live, self.localListenActive else { return }
+            self.audioSeq &+= 1
+            self.session?.sendAudio(c, seq: self.audioSeq)
+        }
+        mic.deviceID = chosenMicrophone
+        do {
+            try mic.start()
+        } catch {
+            overlay.model.showError("麦克风不可用，请在系统设置中开启权限")
+            return
+        }
+        localListenActive = true
+        live = true
+        liveDetail = "正在启动本机持续聆听…"
+        let spec = "local-listen:\(localASRModel)"
+        if let session, status == .connected {
+            session.startLive(provider: spec)
+        } else if status != .connecting {
+            connect()
+        }
+        overlay.model.set(state: .listening)
+        overlay.model.setAura(phase: .listening, intensity: 0.55)
+    }
+
     func setLive(_ on: Bool) {
-        if on == live { return }
+        if on == cloudLiveActive { return }
         if !on { wantsLive = false; endLive(notify: true); return }
+        if localListenActive { endLive(notify: true) }
         // Live streams the mic to its model: refused while the voice stays on
         // this Mac (the brain refuses it too), before asking for any consent.
         if voiceKeptLocal || voiceStaysLocal {
@@ -1037,8 +1093,9 @@ final class AppState: ObservableObject {
     }
 
     func endLive(notify: Bool, keepError: Bool = false) {
-        guard live else { return }
+        guard live || localListenActive else { return }
         live = false
+        localListenActive = false
         if !keepError { liveDetail = nil }
         mic.stop()
         session?.duplexAudio.stopMic()
@@ -1235,77 +1292,22 @@ final class AppState: ObservableObject {
     }
 
     /// True when the user is in Single-Key mode (no cloud OpenAI STT key and no local Whisper server).
-    private var wantsOnDeviceDictation: Bool {
+    private var wantsLocalContinuousListen: Bool {
         !voiceLocal && speechModel.isEmpty && !keyIsSaved("OPENAI_API_KEY")
     }
 
-    /// Click-to-talk (or talk shortcut): uses Apple Silicon on-device Chinese speech in Single-Key
-    /// mode (no extra voice key, auto-submits after brief silence, instant local stop words), or falls
-    /// back to brain-side STT when configured. In Vivic Live mode the mic is already open.
+    /// Starts local open-source continuous listening in Single-Key mode (toggles off when tapped again),
+    /// or falls back to push-to-talk brain-side STT when explicitly configured.
     func startListening() {
         session?.stopSpeaking()  // the talk shortcut silences Freefall at once
+        if wantsLocalContinuousListen && !cloudLiveActive {
+            setLocalListen(!localListenActive)
+            return
+        }
         guard !listening, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
-
-        if wantsOnDeviceDictation {
-            guard onDeviceDictation.isAvailableOnDevice else {
-                usingOnDeviceDictation = false
-                overlay.model.showError(OnDeviceDictation.offlineDictationGuide)
-                return
-            }
-            usingOnDeviceDictation = true
-            onDeviceDictation.isTaskBusy = { [weak self] in
-                guard let self else { return false }
-                return self.current != nil || self.session?.busy == true
-            }
-            onDeviceDictation.onLevel = { [weak self] lv in
-                self?.overlay.model.setMicLevel(lv)
-            }
-            onDeviceDictation.onPartial = { [weak self] text in
-                guard let self else { return }
-                self.draft = text
-                self.overlay.model.transcript(text)
-            }
-            onDeviceDictation.onStopWord = { [weak self] _ in
-                guard let self else { return }
-                self.listening = false
-                self.usingOnDeviceDictation = false
-                self.draft = ""
-                self.stop()
-                self.overlay.model.say("已急停")
-            }
-            onDeviceDictation.onFinal = { [weak self] text in
-                guard let self else { return }
-                self.listening = false
-                self.usingOnDeviceDictation = false
-                let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !clean.isEmpty else {
-                    self.overlay.model.set(state: .idle)
-                    return
-                }
-                self.overlay.model.transcript(clean)
-                self.ask(clean)
-            }
-            onDeviceDictation.onError = { [weak self] msg in
-                guard let self else { return }
-                self.listening = false
-                self.usingOnDeviceDictation = false
-                self.overlay.model.showError(msg)
-            }
-            onDeviceDictation.onStateChanged = { [weak self] active in
-                guard let self else { return }
-                self.listening = active
-                if active {
-                    self.overlay.model.set(state: .listening)
-                }
-            }
-            onDeviceDictation.start()
-            return
-        }
-
-        usingOnDeviceDictation = false
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
         mic.onChunk = { [weak self] c in
             guard let self else { return }
@@ -1323,12 +1325,11 @@ final class AppState: ObservableObject {
     }
 
     func stopListening() {
-        guard listening, !live else { return }
-        if usingOnDeviceDictation {
-            usingOnDeviceDictation = false
-            onDeviceDictation.stopAndSubmit()
+        if localListenActive {
+            setLocalListen(false)
             return
         }
+        guard listening, !live else { return }
         mic.stop()
         listening = false
         session?.endAudio()

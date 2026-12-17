@@ -193,6 +193,11 @@ public final class Executor {
     public var shouldAbort: () -> Bool = { false }
     /// Called on the executor queue whenever Drive finishes a pointer glide/click at a global point.
     public var onDrivePointer: ((CGPoint, Bool) -> Void)?
+    /// Called on the executor queue right as a smooth Drive glide starts, passing expected duration in seconds
+    /// so the overlay can sample a tapered trail directly from the real pointer at 60 Hz.
+    public var onDriveGlideStart: ((Double) -> Void)?
+    /// Optional override for checking which PID owns the topmost visible window at a global point (for tests).
+    public var topPIDAt: ((CGPoint) -> pid_t?)?
     /// Screen bounds lookup used to clamp intermediate curved-arc points inside display edges
     /// so smooth cursor glides never clip macOS Hot Corners, Dock edges, or fullscreen menu bars.
     public var screenBoundsAt: (CGPoint) -> CGRect? = { point in
@@ -318,16 +323,27 @@ public final class Executor {
         }
     }
 
+    private var lastGlideAt: Double = 0
+    private var lastGlidePID: pid_t?
+
+    /// Pure Fitts-inspired glide duration (seconds) so real-cursor motion is clearly visible at 30 fps
+    /// without dragging out rapid sequences like typing on Calculator.
+    public static func glideDuration(distance: Double, rapid: Bool = false, reduced: Bool = false) -> Double {
+        if reduced { return 0.12 }
+        let base = min(0.40, max(0.12, 0.10 + 0.075 * log2(1.0 + max(0.0, distance) / 40.0)))
+        return rapid ? max(0.12, base * 0.70) : base
+    }
+
     /// Pure minimum-jerk curved arc points from `start` to `end`, clamped `inset` points inside
     /// `bounds` on intermediate frames so glides never clip macOS Hot Corners or Dock edges.
     public static func minimumJerkArc(from start: CGPoint, to end: CGPoint, bounds: CGRect?,
-                                      steps: Int, inset: CGFloat = 8) -> [CGPoint] {
+                                      steps: Int, inset: CGFloat = 8, straight: Bool = false) -> [CGPoint] {
         let count = max(1, steps)
         let dx = end.x - start.x, dy = end.y - start.y
         let distance = hypot(dx, dy)
         guard distance > 1, count > 1 else { return [end] }
         let nx = -dy / distance, ny = dx / distance
-        let bow = min(30.0, distance * 0.06)
+        let bow = straight ? 0.0 : min(34.0, distance * 0.07)
         let safeRect: CGRect? = bounds.flatMap { b in
             let r = b.insetBy(dx: inset, dy: inset)
             return (r.width > 10 && r.height > 10) ? r : nil
@@ -356,16 +372,19 @@ public final class Executor {
 
     private enum DriveAbort: Error { case interrupted }
 
-    private func glideSystemCursor(to target: CGPoint, flags: UInt64) throws {
+    private func glideSystemCursor(to target: CGPoint, flags: UInt64, pid: pid_t? = nil) throws {
         let cur = pointerLocation()
         let start = CGPoint(x: cur.x, y: cur.y)
         let distance = hypot(target.x - start.x, target.y - start.y)
-        guard distance > 6 else { return }
+        guard distance > 4 else { return }
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let duration = reduced ? 0.0 : min(0.22, 0.19 * log(1.0 + distance / 150.0) / log(5.0))
-        let steps = duration <= 0.01 ? 1 : max(4, min(22, Int(duration * 75.0)))
-        let pts = Self.minimumJerkArc(from: start, to: target, bounds: screenBoundsAt(target), steps: steps)
+        let now = clock.now()
+        let rapid = (now - lastGlideAt) < 0.40 && distance < 150.0 && (pid == nil || lastGlidePID == nil || pid == lastGlidePID)
+        let duration = Self.glideDuration(distance: distance, rapid: rapid, reduced: reduced)
+        let steps = max(6, min(36, Int((duration * 90.0).rounded())))
+        let pts = Self.minimumJerkArc(from: start, to: target, bounds: screenBoundsAt(target), steps: steps, straight: reduced)
         let stepUs = steps > 1 ? useconds_t((duration / Double(steps)) * 1_000_000) : 0
+        onDriveGlideStart?(duration + 0.06)
         for (idx, p) in pts.enumerated() {
             if shouldAbort() {
                 throw DriveAbort.interrupted
@@ -377,6 +396,15 @@ public final class Executor {
                 usleep(stepUs)
             }
         }
+        let settleUs: useconds_t = reduced ? 0 : (rapid ? 25_000 : 50_000)
+        if settleUs > 0 {
+            usleep(settleUs)
+        }
+        if shouldAbort() {
+            throw DriveAbort.interrupted
+        }
+        lastGlideAt = clock.now()
+        lastGlidePID = pid ?? lastGlidePID
     }
 
     func postAll(_ evs: [OSEvent], to target: PostTarget) throws {
@@ -988,16 +1016,49 @@ public final class Executor {
             }
         }
 
+        /// In Drive mode with `smoothDriveGlide`, glide the real cursor to the element's center
+        /// before performing AXPress / AXFocus — unless another app occludes it — then re-verify
+        /// the element snapshot so hover shifts never click the wrong target.
+        func glideBeforeAX() -> String? {
+            guard mode == .drive, smoothDriveGlide, !axOnly, let p = center, screenBoundsAt(p) != nil else { return nil }
+            let topPID = topPIDAt?(p) ?? Apps.pidAt(p, excluding: [ownPID])
+            if let topPID, topPID != pid { return nil }
+            do {
+                try glideSystemCursor(to: p, flags: 0, pid: pid)
+            } catch is DriveAbort {
+                return "interrupted"
+            } catch {
+                return nil
+            }
+            let refreshed = ElementReader.snapshot(node)
+            if ElementCheck.changed(expected, refreshed) != nil {
+                return "stale_target"
+            }
+            return nil
+        }
+
         switch cmd {
         case .pressElement:
             if node.isText {
-                if focus() { return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center) }
-            } else if node.actions.contains(kAXPressAction), node.perform(kAXPressAction) {
-                return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: node.summary, cursor: center)
+                if let err = glideBeforeAX() { return fail(err) }
+                if focus() {
+                    if mode == .drive, let p = center { onDrivePointer?(p, true) }
+                    return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center)
+                }
+            } else if node.actions.contains(kAXPressAction) {
+                if let err = glideBeforeAX() { return fail(err) }
+                if node.perform(kAXPressAction) {
+                    if mode == .drive, let p = center { onDrivePointer?(p, true) }
+                    return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: node.summary, cursor: center)
+                }
             }
             return atCenter(.click(x: 0, y: 0, button: .left, count: 1))
         case .focusElement:
-            if focus() { return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center) }
+            if let err = glideBeforeAX() { return fail(err) }
+            if focus() {
+                if mode == .drive, let p = center { onDrivePointer?(p, true) }
+                return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center)
+            }
             return atCenter(.click(x: 0, y: 0, button: .left, count: 1))
         case .typeElement(_, let text):
             if let selection {
@@ -1005,7 +1066,12 @@ public final class Executor {
                 if out.ok { out.cursor = center }
                 return out
             }
-            var out = typeIntoElement(text, pid: pid, mapping: mapping, focus: focus, axOnly: axOnly,
+            if let err = glideBeforeAX() { return fail(err) }
+            var out = typeIntoElement(text, pid: pid, mapping: mapping, focus: {
+                let ok = focus()
+                if ok, mode == .drive, let p = center { onDrivePointer?(p, true) }
+                return ok
+            }, axOnly: axOnly,
                                       axInsert: { self.axType(text, app: app, planned: []) },
                                       clickCenter: { atCenter(.click(x: 0, y: 0, button: .left, count: 1)) })
             if out.ok { out.cursor = center }

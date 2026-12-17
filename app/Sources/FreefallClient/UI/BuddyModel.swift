@@ -111,6 +111,12 @@ public final class BuddyModel: ObservableObject {
     /// Drive mode uses the real macOS system cursor gliding smoothly along a minimum-jerk arc;
     /// hide the competing separate virtual arrow cursor so there is never a double-cursor on screen.
     @Published public var driveRealCursor: Bool = false
+    /// Recent real-cursor trail points sampled at 60 Hz while a Drive glide is in progress.
+    @Published public var driveTrail: [CGPoint] = []
+    /// Single-line transient status/transcript/error text anchored beneath the top Vivic Cloud.
+    @Published public var cloudStatus: String = ""
+    /// True while the pointer hovers over the top Vivic Cloud (shows stop glyph when busy).
+    @Published public var cloudHovering: Bool = false
     @Published public var ink: [Ink] = []
     @Published public var visible = true
     @Published public private(set) var burstStart: Double?
@@ -137,6 +143,8 @@ public final class BuddyModel: ObservableObject {
     var rawLevel: Double = 0
     var rawSpeakerLevel: Double = 0
     var auraOverrideUntil: Double = 0
+    var driveGlideUntil: Double = 0
+    var cloudStatusUntil: Double?
 
     /// Calm upper-right parking spot on the primary display when idle (never stalks the user's pointer).
     public static var homePosition: CGPoint {
@@ -181,15 +189,43 @@ public final class BuddyModel: ObservableObject {
         }
     }
 
-    public func showError(_ text: String) { set(state: .error, text: String(text.prefix(40))) }
+    public func showError(_ text: String) {
+        let short = String(text.prefix(48))
+        set(state: .error, text: String(text.prefix(40)))
+        setCloudStatus(short, duration: 0)
+    }
 
     /// Show a delicate pearlescent click ripple at a real-cursor Drive click target.
     public func showClickRipple(at point: CGPoint) {
         ripple = (point, Self.now)
     }
 
-    public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
-    public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
+    /// Mark an active real-cursor Drive glide so the 60 Hz overlay loop samples a tapered trail
+    /// directly from `Displays.pointer` without per-step cross-thread dispatch.
+    public func beginDriveGlide(duration: Double) {
+        let now = Self.now
+        driveGlideUntil = max(driveGlideUntil, now + max(0.05, duration))
+    }
+
+    /// Set the transient single-line status/transcript under the top cloud (`duration == 0` keeps it until replaced/cleared).
+    public func setCloudStatus(_ text: String, duration: Double = 2.5) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        cloudStatus = String(clean.prefix(64))
+        if clean.isEmpty || duration <= 0 {
+            cloudStatusUntil = nil
+        } else {
+            cloudStatusUntil = Self.now + duration
+        }
+    }
+
+    public func say(_ text: String) {
+        bubble = Bubble(text: text, style: .say, start: Self.now)
+        setCloudStatus(text, duration: 2.5)
+    }
+    public func transcript(_ text: String) {
+        bubble = Bubble(text: text, style: .transcript, start: Self.now)
+        setCloudStatus(text, duration: 2.5)
+    }
 
     public func requestConfirm(id: String, summary: String, countdown: Double) {
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: Self.now)
@@ -442,8 +478,24 @@ public final class BuddyModel: ObservableObject {
         if let b = bubble, b.expired(at: t) { bubble = nil }
         if ink.contains(where: { $0.until < t }) { ink.removeAll { $0.until < t } }
         if let h = holdUntil, t >= h { holdUntil = nil; velocity = .zero }
-        if let r = ripple, t - r.time > 0.6 { ripple = nil }
+        if let r = ripple, t - r.time > 0.55 { ripple = nil }
         if let b = burstStart, t - b > 0.7 { burstStart = nil }
+        if let until = cloudStatusUntil, t >= until {
+            cloudStatusUntil = nil
+            if state != .error { cloudStatus = "" }
+        }
+        if driveRealCursor && !Theme.Motion.reduce && t <= driveGlideUntil {
+            if let last = driveTrail.last {
+                if hypot(pointer.x - last.x, pointer.y - last.y) >= 1.5 {
+                    driveTrail.append(pointer)
+                    if driveTrail.count > 8 { driveTrail.removeFirst(driveTrail.count - 8) }
+                }
+            } else {
+                driveTrail = [pointer]
+            }
+        } else if !driveTrail.isEmpty && t > driveGlideUntil + 0.14 {
+            driveTrail.removeAll()
+        }
         pose = p
         if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
     }

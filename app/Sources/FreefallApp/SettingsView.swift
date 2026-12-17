@@ -83,7 +83,7 @@ struct SettingsView: View {
                 Text("Vivic Dive 连接设置")
                     .font(T.title)
                     .foregroundStyle(P.ink)
-                Text("只需填 1 组视觉模型接口与密钥即可开用；默认使用本机离线中文语音与屏幕字幕。")
+                Text("只需填 1 组视觉模型接口与密钥即可开用；默认使用本机开源持续监听，状态由顶部云朵呈现。")
                     .font(T.callout)
                     .foregroundStyle(P.ink2)
             }
@@ -128,7 +128,7 @@ struct SettingsView: View {
                 }
             }
 
-            Text("兼容任意 OpenAI 格式视觉网关（自建网关实测首推 qwen4-max，兼顾 100% 精度与速度；百炼可填 qwen3-vl-plus），默认自动关思考链。")
+            Text("兼容任意 OpenAI 格式视觉网关（自建网关实测首推 qwen4-max，默认自动关思考链；百炼 qwen3-vl-plus 关思考后密集点击易偏位，不推荐主力）。")
                 .font(T.caption)
                 .foregroundStyle(P.ink3)
         }
@@ -199,7 +199,25 @@ struct SettingsView: View {
             Toggle("教学/后台模式显示虚拟光标（前台操控始终使用真鼠标平滑移动）", isOn: $state.showBuddy)
                 .font(T.body)
             HStack {
-                Text("屏幕边缘流光")
+                Text("本机语音识别模型")
+                    .font(T.body)
+                    .foregroundStyle(P.ink)
+                Spacer()
+                Picker("", selection: $state.localASRModel) {
+                    Text("自动").tag("auto")
+                    Text("轻快").tag("sensevoice")
+                    Text("高精度").tag("qwen3-asr")
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 210)
+            }
+            Text("开启持续监听时麦克风保持常开（系统橙色指示灯亮起），音频仅在本机识别；首次使用自动从国内镜像下载并校验 SHA-256（≥14 GB 内存默认 Qwen3-ASR 约 940 MB，8 GB 默认 SenseVoice 约 240 MB）。")
+                .font(T.caption)
+                .foregroundStyle(P.ink3)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text("屏幕边缘流光（后台/教学）")
                     .font(T.body)
                     .foregroundStyle(P.ink)
                 Spacer()

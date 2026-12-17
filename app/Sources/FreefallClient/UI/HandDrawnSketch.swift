@@ -128,15 +128,17 @@ public struct PresenceDotView: View {
     public let speakerLevel: Double
     public let time: Double
     public let active: Bool
+    public let showStop: Bool
 
     @Environment(\.colorScheme) private var scheme
 
-    public init(phase: AuraPhase, micLevel: Double, speakerLevel: Double, time: Double, active: Bool) {
+    public init(phase: AuraPhase, micLevel: Double, speakerLevel: Double, time: Double, active: Bool, showStop: Bool = false) {
         self.phase = phase
         self.micLevel = micLevel
         self.speakerLevel = speakerLevel
         self.time = time
         self.active = active
+        self.showStop = showStop
     }
 
     public var body: some View {
@@ -184,12 +186,20 @@ public struct PresenceDotView: View {
                             lineWidth: phase == .error || phase == .waiting ? 1.1 : 0.55
                         )
 
-                    // Expressive Vivic Cloud eyes acting out every state naturally
-                    HStack(spacing: 3.4) {
-                        cloudEye(blinking: blinking)
-                        cloudEye(blinking: blinking)
+                    // Expressive Vivic Cloud eyes (or crisp tiny stop glyph when hovering during active work)
+                    if showStop {
+                        RoundedRectangle(cornerRadius: 1.8)
+                            .fill(Color.white)
+                            .frame(width: 7.5, height: 7.5)
+                            .shadow(color: VivicBrandStyle.eyeInk.opacity(0.45), radius: 1.0)
+                            .offset(y: 1.8)
+                    } else {
+                        HStack(spacing: 3.4) {
+                            cloudEye(blinking: blinking)
+                            cloudEye(blinking: blinking)
+                        }
+                        .offset(x: 0.4 + eyeShiftX, y: 2.2 + eyeShiftY)
                     }
-                    .offset(x: 0.4 + eyeShiftX, y: 2.2 + eyeShiftY)
                 }
                 .frame(width: 30, height: 24)
                 .shadow(color: Color.black.opacity(scheme == .dark ? 0.36 : 0.18), radius: 3.5, y: 1.5)

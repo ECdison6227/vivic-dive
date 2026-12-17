@@ -21,7 +21,9 @@ final class OverlayPanel: NSPanel {
         hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        sharingType = .none
+        // Keep visible in user screen recordings (QuickTime, etc.); `Capture.swift` already excludes
+        // this app's PID via `SCContentFilter` so the model never sees the overlay unless allowed.
+        sharingType = .readOnly
         setFrame(screen.frame, display: false)
     }
     /// Drive mode lets clicks through this window only while it ignores mouse events.
@@ -54,6 +56,9 @@ struct OverlayRootView: View {
     /// Quartz origin of this screen (global points, top-left).
     let origin: CGPoint
     let size: CGSize
+    let cloudX: CGFloat
+    let cloudY: CGFloat
+    let menuBarHeight: CGFloat
 
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
 
@@ -67,38 +72,65 @@ struct OverlayRootView: View {
             return CGRect(origin: .zero, size: size).insetBy(dx: -80, dy: -80).contains(p) ? p : nil
         }
         let isPrimary = abs(origin.x) < 1 && abs(origin.y) < 1
-        let isLiveActive = model.auraPhase != .idle || model.state != .idle
+        let isLiveActive = model.auraPhase != .idle || model.state != .idle || !model.cloudStatus.isEmpty || model.confirm != nil
+        let isBusy = model.state == .working || model.state == .thinking
 
         ZStack(alignment: .topLeading) {
             Color.clear
-            ScreenEdgeAuraView(
-                phase: model.auraPhase,
-                intensity: model.auraIntensity,
-                setting: model.auraSetting,
-                micLevel: model.micLevel,
-                speakerLevel: model.speakerLevel,
-                focusPoint: localFocus,
-                screenSize: size
-            )
-            .frame(width: size.width, height: size.height)
-            .allowsHitTesting(false)
+            if !model.driveRealCursor {
+                ScreenEdgeAuraView(
+                    phase: model.auraPhase,
+                    intensity: model.auraIntensity,
+                    setting: model.auraSetting,
+                    micLevel: model.micLevel,
+                    speakerLevel: model.speakerLevel,
+                    focusPoint: localFocus,
+                    screenSize: size
+                )
+                .frame(width: size.width, height: size.height)
+                .allowsHitTesting(false)
+            }
 
-            // Clickable top Vivic Cloud beneath the menu bar: shown & clickable while active (never blocks browser tabs when idle).
+            // Clickable top Vivic Cloud inside the menu bar (or right of the notch on notched MacBooks),
+            // leaving the entire browser tab bar and screen bottom completely spotless like Skydive.
             if isPrimary && isLiveActive {
                 PresenceDotView(
                     phase: model.auraPhase,
                     micLevel: model.micLevel,
                     speakerLevel: model.speakerLevel,
                     time: pose.time,
-                    active: true
+                    active: true,
+                    showStop: model.cloudHovering && isBusy
                 )
-                .contentShape(Rectangle().inset(by: -6))
+                .contentShape(Rectangle().inset(by: -4))
                 .onTapGesture { model.onCloudTap?() }
                 .background(GeometryReader { g in
                     Color.clear.preference(key: CloudFrameKey.self, value: g.frame(in: .named("overlay")))
                 })
-                .onDisappear { model.cloudRect = nil }
-                .position(x: size.width / 2, y: 36)
+                .onDisappear { model.cloudRect = nil; model.cloudHovering = false }
+                .position(x: cloudX, y: cloudY)
+
+                if model.confirm == nil && !model.cloudStatus.isEmpty {
+                    HStack(spacing: 6) {
+                        if model.state == .error {
+                            Circle().fill(Theme.Palette.cutaway).frame(width: 5.5, height: 5.5)
+                        }
+                        Text(model.cloudStatus)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: 340)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
+                    .shadow(color: Color.black.opacity(0.12), radius: 8, y: 3)
+                    .allowsHitTesting(false)
+                    .position(x: min(max(180, cloudX), max(180, size.width - 180)), y: menuBarHeight + 19)
+                    .animation(Theme.Motion.snappy, value: model.cloudStatus)
+                }
             }
 
             // Keep desktop spotless: NEVER draw red ovals or text on every normal click.
@@ -109,34 +141,51 @@ struct OverlayRootView: View {
             }
 
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
-            // Tapered pearlescent Vivic comet ribbon (only during longer flights, never noisy dots)
-            if pose.trail.count >= 2 && !Theme.Motion.reduce {
+            // Tapered pearlescent comet ribbon trailing the real system cursor during Drive glides
+            // (or the virtual cursor during Background/Guide flights), with subtle white outer halo.
+            let ribbonPoints: [CGPoint] = model.driveRealCursor
+                ? model.driveTrail.map { local($0) }
+                : pose.trail.map { local($0.point) }
+            if ribbonPoints.count >= 2 && !Theme.Motion.reduce {
                 Canvas { ctx, _ in
-                    let pts = pose.trail.map { local($0.point) }
-                    for i in 0..<(pts.count - 1) {
-                        let frac = Double(i) / Double(max(1, pts.count - 1))
+                    for i in 0..<(ribbonPoints.count - 1) {
+                        // In Drive mode oldest is index 0, newest is last; virtual trail is newest-first.
+                        let tNorm = model.driveRealCursor
+                            ? Double(i + 1) / Double(max(1, ribbonPoints.count - 1))
+                            : 1.0 - Double(i) / Double(max(1, ribbonPoints.count - 1))
                         var seg = Path()
-                        seg.move(to: pts[i])
-                        seg.addLine(to: pts[i + 1])
-                        let w = max(0.5, CGFloat(2.8 * (1.0 - frac)))
-                        let col = frac < 0.5 ? VivicBrandStyle.sky : VivicBrandStyle.orchid
-                        ctx.stroke(seg, with: .color(col.opacity(0.38 * (1.0 - frac))),
+                        seg.move(to: ribbonPoints[i])
+                        seg.addLine(to: ribbonPoints[i + 1])
+                        let w = max(0.8, CGFloat((model.driveRealCursor ? 4.2 : 2.8) * tNorm))
+                        if model.driveRealCursor {
+                            ctx.stroke(seg, with: .color(Color.white.opacity(0.45 * tNorm)),
+                                       style: StrokeStyle(lineWidth: w + 1.8, lineCap: .round))
+                        }
+                        let col = tNorm > 0.5 ? VivicBrandStyle.sky : VivicBrandStyle.orchid
+                        ctx.stroke(seg, with: .color(col.opacity((model.driveRealCursor ? 0.68 : 0.38) * tNorm)),
                                    style: StrokeStyle(lineWidth: w, lineCap: .round))
                     }
                 }
                 .allowsHitTesting(false)
             }
-            // Delicate pearlescent Vivic click ripple (8pt -> 24pt in 380ms)
+            // Crisp dual-stroke pearlescent click ripple (32pt, 2pt width, 0.45s; legible on light & dark UI)
             if let r = model.ripple {
-                let k = max(0, (pose.time - r.time) / 0.38)
+                let k = max(0, (pose.time - r.time) / 0.45)
                 if k <= 1.0 {
-                    Circle()
-                        .stroke(VivicBrandStyle.primaryGradient, lineWidth: 1.35)
-                        .frame(width: 24, height: 24)
-                        .scaleEffect(0.35 + 0.85 * k)
-                        .opacity(max(0, 0.62 * (1 - k)))
-                        .position(local(r.point))
-                        .allowsHitTesting(false)
+                    let ease = 1.0 - pow(1.0 - k, 3.0)
+                    let scale = 0.30 + 0.85 * ease
+                    let alpha = max(0, 0.88 * (1.0 - k))
+                    ZStack {
+                        Circle()
+                            .stroke(Color.white.opacity(0.75 * (1.0 - k)), lineWidth: 3.4)
+                        Circle()
+                            .stroke(VivicBrandStyle.primaryGradient, lineWidth: 2.0)
+                    }
+                    .frame(width: 32, height: 32)
+                    .scaleEffect(scale)
+                    .opacity(alpha)
+                    .position(local(r.point))
+                    .allowsHitTesting(false)
                 }
             }
             // Dedicated Vivic pearlescent gradient AI cursor: shown in Background/Guide modes
@@ -167,26 +216,15 @@ struct OverlayRootView: View {
                         .allowsHitTesting(false)
                 }
             }
-            // Skydive-style ultra-minimal bottom-center caption & stop pill (shown on primary screen
-            // whenever active, speaking/answering, or awaiting confirmation; never steals focus).
-            if isPrimary && model.confirm == nil && (model.state != .idle || model.bubble != nil) {
-                SkydiveCaptionBar(model: model, time: pose.time)
-                    .background(GeometryReader { g in
-                        Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
-                    })
-                    .position(x: size.width / 2, y: max(80, size.height - 56))
-                    .onDisappear { if model.confirm == nil { model.pillRect = nil } }
-            }
-            // Human confirmation pill is NEVER gated by `showBuddy` (`model.visible`), and stays clamped on screen.
-            if (onThisScreen && model.visible && !model.voiceOnlyMinimal && !model.driveRealCursor) || (model.confirm != nil && (onThisScreen || isPrimary)) {
-                let clampedX = min(max(190, center.x), max(190, size.width - 190))
-                let clampedY = min(max(64, center.y + Theme.Buddy.pillGap + 15), max(64, size.height - 52))
+            // High-risk confirmation pill anchored directly beneath the top Vivic Cloud (no bottom caption bar).
+            if model.confirm != nil && isPrimary {
                 PillContent(model: model, time: pose.time)
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
                     })
                     .frame(width: 600, height: 60)
-                    .position(x: clampedX, y: clampedY)
+                    .position(x: min(max(300, cloudX), max(300, size.width - 300)), y: menuBarHeight + 28)
+                    .onDisappear { model.pillRect = nil }
             }
         }
         .coordinateSpace(name: "overlay")
@@ -272,89 +310,6 @@ struct InkLayer: View {
     }
 }
 
-/// Minimal Skydive-style floating caption & 1-click Stop bar.
-/// Shows real-time transcript, action step, or final summary cleanly without voice chatter.
-struct SkydiveCaptionBar: View {
-    @ObservedObject var model: BuddyModel
-    let time: Double
-
-    private var activeCaption: String {
-        if let b = model.bubble, !b.text.isEmpty {
-            let n = b.visible(at: time)
-            return String(b.text.prefix(max(1, n)))
-        }
-        switch model.state {
-        case .listening: return "正在聆听… 说完自动执行"
-        case .thinking: return "正在思考…"
-        case .working:
-            let raw = model.labelText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return (raw.isEmpty || raw == "Working") ? "正在操作…" : raw
-        case .done: return "已完成"
-        case .error:
-            let raw = model.labelText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return (raw.isEmpty || raw == "Error") ? "执行受阻" : raw
-        case .paused: return "已暂停"
-        case .waiting: return "等待确认"
-        case .idle: return ""
-        }
-    }
-
-    private var isBusy: Bool {
-        model.state == .listening || model.state == .thinking || model.state == .working
-    }
-
-    private var dotColor: Color {
-        switch model.state {
-        case .error: return Theme.Palette.cutaway
-        case .done: return Theme.Palette.landed
-        case .waiting: return Theme.Palette.hold
-        default: return VivicBrandStyle.sky
-        }
-    }
-
-    var body: some View {
-        let text = activeCaption
-        if !text.isEmpty {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 7, height: 7)
-                Text(text)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 420, alignment: .leading)
-                if isBusy {
-                    Button {
-                        model.onStop?()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 9, weight: .bold))
-                            Text("停止")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Theme.Palette.cutaway))
-                    }
-                    .buttonStyle(.plain)
-                    .help("停止当前任务（或连按两下 Esc）")
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(.regularMaterial, in: Capsule())
-            .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 0.6))
-            .shadow(color: Color.black.opacity(0.16), radius: 14, y: 6)
-            .opacity(model.bubble?.opacity(at: time) ?? 1.0)
-            .animation(Theme.Motion.snappy, value: model.state)
-        }
-    }
-}
-
 /// Confirmation pill when a confirm is pending, else the label pill.
 struct PillContent: View {
     @ObservedObject var model: BuddyModel
@@ -411,10 +366,11 @@ public final class OverlayController {
         drawing.hide()
     }
 
-    /// Let the model see Freefall: include the overlay in screen capture.
+    /// Let the model see Freefall: updates `visibleToCapture` (note panels remain `.readOnly` for user recordings
+    /// while `Capture.swift` filters out our own PID from ScreenCaptureKit frames unless `visibleToCapture` is true).
     public func setVisibleToCapture(_ on: Bool) {
         visibleToCapture = on
-        panels.forEach { $0.sharingType = on ? .readOnly : .none }
+        panels.forEach { $0.sharingType = .readOnly }
     }
 
     /// True when the user lets the model see Freefall: then anything on the
@@ -432,9 +388,21 @@ public final class OverlayController {
         panels = NSScreen.screens.map { screen in
             let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
             let p = OverlayPanel(screen: screen, displayID: id)
-            p.sharingType = visibleToCapture ? .readOnly : .none
+            p.sharingType = .readOnly
             let b = CGDisplayBounds(id)
-            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size))
+            let menuBarH = max(24.0, CGFloat(screen.frame.maxY - screen.visibleFrame.maxY))
+            let cloudY = max(13.0, menuBarH / 2.0)
+            let cloudX: CGFloat = {
+                if let auxRight = screen.auxiliaryTopRightArea, auxRight.width > 60 {
+                    // Notched MacBook: tuck just to the right of the camera housing inside the menu bar.
+                    return max(b.width / 2.0 + 24.0, b.width - auxRight.width + 24.0)
+                }
+                return b.width / 2.0
+            }()
+            let host = NSHostingView(rootView: OverlayRootView(
+                model: model, origin: b.origin, size: b.size,
+                cloudX: cloudX, cloudY: cloudY, menuBarHeight: menuBarH
+            ))
             p.contentView = host
             p.orderFrontRegardless()
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)
@@ -448,7 +416,8 @@ public final class OverlayController {
         drawing.step(pointer: pointer, now: model.pose.time)
         // Clicks pass through except over a pill or the top Vivic cloud.
         let pill = model.pillRect?.insetBy(dx: -2, dy: -2)
-        let cloud = model.cloudRect?.insetBy(dx: -6, dy: -6)
+        let cloud = model.cloudRect?.insetBy(dx: -4, dy: -4)
+        model.cloudHovering = cloud?.contains(pointer) == true
         let hitRects = [pill, cloud].compactMap { $0 }
         // Interactive regions take clicks once the pointer reaches them.
         OwnWindows.setTakingClicks(hitRects)

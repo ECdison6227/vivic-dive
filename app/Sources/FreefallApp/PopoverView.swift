@@ -125,7 +125,7 @@ struct PopoverView: View {
                 Text("填入 1 组视觉模型地址与密钥即可开始")
                     .font(T.label)
                     .foregroundStyle(P.ink)
-                Text("自带本机离线中文语音与屏幕字幕，无需第二把密钥")
+                Text("内置本机开源持续监听，无需第二把密钥")
                     .font(T.caption)
                     .foregroundStyle(P.ink2)
             }
@@ -166,22 +166,23 @@ struct PopoverView: View {
     // MARK: - Input & Live Voice
 
     private var askField: some View {
-        HStack(spacing: 8) {
-            Button { state.listening ? state.stopListening() : state.startListening() } label: {
+        let micOn = state.listening || state.localListenActive
+        return HStack(spacing: 8) {
+            Button { micOn ? state.stopListening() : state.startListening() } label: {
                 ZStack {
-                    Circle().fill(state.listening ? P.canopy : Color.clear)
-                    Circle().stroke(state.listening ? Color.clear : P.canopy, lineWidth: 1.2)
-                    Image(systemName: "mic.fill")
+                    Circle().fill(micOn ? P.canopy : Color.clear)
+                    Circle().stroke(micOn ? Color.clear : P.canopy, lineWidth: 1.2)
+                    Image(systemName: micOn ? "waveform" : "mic.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(state.listening ? .white : P.canopy)
+                        .foregroundStyle(micOn ? .white : P.canopy)
                 }
                 .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(state.listening ? "停止说话并发送" : "点一下开始说话")
-            .help("点一下开始本机离线中文听写（说完自动执行），或直接打字回车")
+            .accessibilityLabel(micOn ? "关闭持续监听" : "开启本机持续监听")
+            .help("点一下开启本机开源持续监听（干活时也一直听，随时喊停或改口；再点关闭）")
 
-            TextField(state.listening ? "正在听你说… 说完停顿即自动执行" : "点左侧麦克风说话，或直接输入任务…", text: $state.draft)
+            TextField(micOn ? (state.liveDetail ?? "正在持续聆听… 随时说话或喊停") : "点左侧麦克风持续聆听，或直接输入任务…", text: $state.draft)
                 .textFieldStyle(.plain)
                 .font(T.body)
                 .foregroundStyle(P.ink)
@@ -208,21 +209,21 @@ struct PopoverView: View {
         let hasLiveErr = !state.live && (state.liveDetail?.isEmpty == false)
         return HStack(spacing: 10) {
             Circle()
-                .fill(state.live ? P.landed : (hasLiveErr ? P.cutaway : P.ink3.opacity(0.6)))
+                .fill(state.cloudLiveActive ? P.landed : (hasLiveErr ? P.cutaway : P.ink3.opacity(0.6)))
                 .frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 2) {
-                Text("全双工语音通话（可选 · Vivic Live）")
+                Text("云端语音通话（可选 · Vivic Live）")
                     .font(T.label)
                     .foregroundStyle(P.ink)
-                Text(state.live
+                Text(state.cloudLiveActive
                      ? (state.liveDetail ?? "已连接 · 随时打断，连按两下 Esc 急停")
-                     : (state.liveDetail ?? "默认走本机离线语音与屏幕字幕；需要持续对话时再开"))
+                     : (state.localListenActive ? "当前为本机持续监听；需 AI 开口对话时再切到云端" : (state.liveDetail ?? "默认走本机开源持续监听；需 AI 开口对话时再开")))
                     .font(T.caption)
                     .foregroundStyle(hasLiveErr ? P.cutaway : P.ink2)
                     .lineLimit(2)
             }
             Spacer()
-            Toggle("", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
+            Toggle("", isOn: Binding(get: { state.cloudLiveActive }, set: { state.setLive($0) }))
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .labelsHidden()

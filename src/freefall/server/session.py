@@ -235,6 +235,9 @@ class Session:
         self.current = None
         self.stopping = False
         self.stopped = set()
+        self._speech_hold_event = asyncio.Event()
+        self._speech_hold_event.set()
+        self._speech_hold_until = 0.0
         self.state = {}
         self.state_t = 0.0  # monotonic time of the last client.state
         # When and after which command a line last moved keyboard focus
@@ -1540,7 +1543,7 @@ class Session:
         if provider is not None and not isinstance(provider, str):
             raise ValueError("invalid live provider")
         spec = provider or cfg.live_provider
-        if voice_stays_local(cfg) and split_spec(spec)[0] != "fake":
+        if voice_stays_local(cfg) and split_spec(spec)[0] not in ("fake", "local-listen", "local"):
             # Live streams the microphone to its model; "voice stays on this
             # Mac" (stt = whisper-local) rules that out, so refuse in code.
             await self.emit(
@@ -1553,6 +1556,9 @@ class Session:
         backend = None
         try:
             backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms)
+            bind = getattr(backend, "bind_session", None)
+            if bind is not None:
+                bind(self)
             grounder = None
             if cfg.grounder:
                 try:
@@ -1582,7 +1588,28 @@ class Session:
         await self.emit("live.state", on=True, provider=backend.name, fps=backend.max_fps, audio_rate=24000)
         await self.label("Listening")
 
+    def set_speech_hold(self, active: bool, *, timeout_s: float = 1.5) -> None:
+        """Pause dispatching new mutating actions briefly while the user begins speaking."""
+        if active:
+            self._speech_hold_until = time.monotonic() + max(0.1, min(3.0, float(timeout_s)))
+            self._speech_hold_event.clear()
+        else:
+            self._speech_hold_until = 0.0
+            self._speech_hold_event.set()
+
+    async def wait_speech_hold(self) -> None:
+        """Wait for a brief speech-onset hold to clear (bounded so VAD can never deadlock a run)."""
+        if self._speech_hold_event.is_set():
+            return
+        remaining = self._speech_hold_until - time.monotonic()
+        if remaining <= 0:
+            self.set_speech_hold(False)
+            return
+        with suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self._speech_hold_event.wait(), timeout=remaining)
+
     async def live_stop(self, notify=True, *, disconnected=False):
+        self.set_speech_hold(False)
         agent, self.live = self.live, None
         if agent is None:
             return
@@ -1705,6 +1732,7 @@ class Session:
 
     async def stop(self, notify=True, clear_queue=True):
         self.stopping = True
+        self.set_speech_hold(False)
         try:
             cancelled = []
             self.audio.clear()

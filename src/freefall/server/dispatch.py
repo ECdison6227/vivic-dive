@@ -274,6 +274,8 @@ class WireSink(Executor):
                 focus=(float(item["target"]["x"]), float(item["target"]["y"])),
                 detail=cmd.raw[:36],
             )
+        if cmd.verb in MUTATING and hasattr(s, "wait_speech_hold"):
+            await s.wait_speech_hold()
         if self.stopping():
             # A stop or interrupt landed while the label went out: post nothing.
             return ExecResult(cmd, error=STOPPED_BEFORE_SEND)

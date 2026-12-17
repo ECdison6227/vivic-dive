@@ -39,6 +39,8 @@ LIVE_VENDORS = {
     "qwen": "qwen",
     "qwen-omni": "qwen",
     "dashscope": "qwen",
+    "local-listen": "local_listen",
+    "local": "local_listen",
     "fake": "fake",
 }
 

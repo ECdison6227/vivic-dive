@@ -213,6 +213,11 @@ public final class ClientSession {
                 self?.overlay?.model.showClickRipple(at: pt)
             }
         }
+        executor.onDriveGlideStart = { [weak self] duration in
+            DispatchQueue.main.async {
+                self?.overlay?.model.beginDriveGlide(duration: duration)
+            }
+        }
         overlay?.model.driveRealCursor = config.mode == .drive
         let browser: () -> URL? = { [weak self] in
             guard let self, let target = self.config.targetApp else { return nil }
@@ -892,6 +897,12 @@ public final class ClientSession {
                 overlay?.model.targetNote = (phase == .acting && focusPt != nil && !rawDetail.isEmpty && !isRawCmd) ? rawDetail : nil
                 overlay?.model.setAura(phase: phase, intensity: aura.intensity ?? 0.72, focus: focusPt,
                                        holdSeconds: phase == .interrupted ? 0.55 : 2.5)
+                if rawDetail.isEmpty && phase == .listening {
+                    if overlay?.model.state != .error { overlay?.model.setCloudStatus("") }
+                } else if !rawDetail.isEmpty && !isRawCmd && rawDetail != "待命中" && rawDetail != "正在聆听" {
+                    let keep = rawDetail.contains("下载") || rawDetail.contains("加载") || phase == .error
+                    overlay?.model.setCloudStatus(rawDetail, duration: keep ? 0 : (phase == .interrupted ? 1.5 : 2.5))
+                }
                 events.auraState(aura)
             }
         case EventType.liveCard:
