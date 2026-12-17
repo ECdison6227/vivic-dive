@@ -2,8 +2,7 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// Skydive-style single-page connection settings:
-/// Just Vision (URL + Model + API Key), Voice (URL + API Key), and quiet permission status.
+/// Vision and continuous listening share one DeepSeek account. Vivic Live is optional.
 struct SettingsView: View {
     @ObservedObject var state: AppState
     var onDone: () -> Void = {}
@@ -11,12 +10,16 @@ struct SettingsView: View {
     @StateObject private var perms = PermissionsModel()
     @StateObject private var mic = MicrophonePermission()
 
+    @ViewState private var visionMode = AppState.VisionMode.deepSeek
+    @ViewState private var deepSeekKey = ""
+    @ViewState private var replacingDeepSeekKey = false
     @ViewState private var visionURL = ""
     @ViewState private var visionModel = ""
     @ViewState private var visionKey = ""
     @ViewState private var replacingVisionKey = false
 
     @ViewState private var voiceURL = ""
+    @ViewState private var voiceProvider = LiveProviders.vivicDefault
     @ViewState private var voiceKey = ""
     @ViewState private var replacingVoiceKey = false
     @ViewState private var showOptionalVoice = false
@@ -30,8 +33,9 @@ struct SettingsView: View {
         return apps
     }
 
-    private var hasVisionKey: Bool { KeychainStore.has(account: "OPENAI_COMPATIBLE_API_KEY") }
-    private var hasVoiceKey: Bool { KeychainStore.has(account: "VIVIC_VOICE_KEY") }
+    private var hasDeepSeekKey: Bool { state.keyIsSaved("DEEPSEEK_API_KEY") }
+    private var hasGatewayKey: Bool { state.keyIsSaved("OPENAI_COMPATIBLE_API_KEY") }
+    private var hasVoiceKey: Bool { state.keyIsSaved("VIVIC_VOICE_KEY") }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,6 +43,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     header
                     visionCard
+                    recognitionCard
                     voiceCard
                     preferencesCard
                     permissionsRow
@@ -59,10 +64,12 @@ struct SettingsView: View {
         .background(P.surface)
         .tint(P.canopy)
         .onAppear {
+            visionMode = AppState.VisionMode(rawValue: state.provider) ?? .deepSeek
             visionURL = state.openaiCompatibleBaseURL
-            visionModel = state.model.isEmpty ? "qwen4-max" : state.model
+            visionModel = visionMode == .gateway && !state.model.isEmpty ? state.model : AppState.VisionMode.gateway.provider.defaultModel
             voiceURL = state.vivicVoiceURL.isEmpty ? "wss://edsionc.top/duplex/v1/realtime" : state.vivicVoiceURL
-            showOptionalVoice = hasVoiceKey || state.live
+            voiceProvider = state.liveProvider
+            showOptionalVoice = state.cloudLiveActive
             perms.poll()
             mic.refresh()
         }
@@ -85,7 +92,7 @@ struct SettingsView: View {
                 Text("Vivic Dive 连接设置")
                     .font(T.title)
                     .foregroundStyle(P.ink)
-                Text("只需填 1 组视觉模型接口与密钥即可开用；默认使用本机开源持续监听，状态由顶部云朵呈现。")
+                Text("用一把 DeepSeek 密钥看屏和听写，也可单独选择视觉网关。")
                     .font(T.callout)
                     .foregroundStyle(P.ink2)
             }
@@ -101,38 +108,78 @@ struct SettingsView: View {
                 .font(T.headline)
                 .foregroundStyle(P.ink)
 
-            fieldRow(label: "接口地址") {
-                TextField("例如 https://dashscope.aliyuncs.com/compatible-mode/v1", text: $visionURL)
-                    .font(T.mono)
-                    .textFieldStyle(.roundedBorder)
+            Picker("视觉模型", selection: $visionMode) {
+                Text("DeepSeek（单 Key 全包）").tag(AppState.VisionMode.deepSeek)
+                Text("自定义网关（如千问）").tag(AppState.VisionMode.gateway)
             }
+            .labelsHidden()
+            .pickerStyle(.segmented)
 
-            fieldRow(label: "模型名称") {
-                TextField("qwen4-max", text: $visionModel)
-                    .font(T.mono)
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            fieldRow(label: "API Key") {
-                if hasVisionKey && !replacingVisionKey {
-                    HStack {
-                        Label("已保存在系统钥匙串", systemImage: "checkmark.circle.fill")
-                            .font(T.callout)
-                            .foregroundStyle(P.landed)
-                        Spacer()
-                        Button("更换") { replacingVisionKey = true }
-                            .buttonStyle(LinkButton())
-                    }
-                } else {
-                    SecureField("粘贴视觉模型 API Key", text: $visionKey)
+            if visionMode == .deepSeek {
+                deepSeekField
+                Text("使用 deepseek-flash，已开启精准坐标并关闭思考。")
+                    .font(T.caption)
+                    .foregroundStyle(P.ink3)
+            } else {
+                fieldRow(label: "接口地址") {
+                    TextField("https://dashscope.aliyuncs.com/compatible-mode/v1", text: $visionURL)
                         .font(T.mono)
                         .textFieldStyle(.roundedBorder)
                 }
+                fieldRow(label: "模型名称") {
+                    TextField("qwen4-max", text: $visionModel)
+                        .font(T.mono)
+                        .textFieldStyle(.roundedBorder)
+                }
+                keyField("视觉模型 API Key", saved: hasGatewayKey, value: $visionKey, replacing: $replacingVisionKey)
             }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(P.hairline, lineWidth: 0.5))
+    }
 
-            Text("兼容任意 OpenAI 格式视觉网关（自建网关实测首推 qwen4-max，默认自动关思考链；百炼 qwen3-vl-plus 关思考后密集点击易偏位，不推荐主力）。")
+    private var deepSeekField: some View {
+        keyField("DeepSeek API Key", saved: hasDeepSeekKey, value: $deepSeekKey, replacing: $replacingDeepSeekKey)
+    }
+
+    private func keyField(_ title: String, saved: Bool, value: Binding<String>, replacing: Binding<Bool>) -> some View {
+        fieldRow(label: "API Key") {
+            if saved && !replacing.wrappedValue {
+                HStack {
+                    Label("已保存在系统钥匙串", systemImage: "checkmark.circle.fill")
+                        .font(T.callout)
+                        .foregroundStyle(P.landed)
+                    Spacer()
+                    Button("更换") { replacing.wrappedValue = true }
+                        .buttonStyle(LinkButton())
+                }
+            } else {
+                SecureField(title, text: value)
+                    .font(T.mono)
+                    .textFieldStyle(.roundedBorder)
+            }
+        }
+    }
+
+    private var recognitionCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("语音识别（DeepSeek ASR · 纯云端无本地模型）")
+                .font(T.headline)
+                .foregroundStyle(P.ink)
+            if visionMode == .deepSeek {
+                Label("已自动复用上方 DeepSeek Key（无需重复填写）", systemImage: "checkmark.circle.fill")
+                    .font(T.callout)
+                    .foregroundStyle(P.landed)
+            } else {
+                deepSeekField
+            }
+            Text(visionMode == .gateway
+                 ? "持续监听只将检测到的语音片段发给 DeepSeek。静音不传不花钱，不填也可打字使用。"
+                 : "持续监听只将检测到的语音片段发给 DeepSeek。静音不传不花钱。")
                 .font(T.caption)
                 .foregroundStyle(P.ink3)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
@@ -163,28 +210,24 @@ struct SettingsView: View {
             .buttonStyle(.plain)
 
             if showOptionalVoice {
+                fieldRow(label: "回复方式") {
+                    Picker("回复方式", selection: $voiceProvider) {
+                        Text("语音回复").tag(LiveProviders.vivicDefault)
+                        Text("仅文字（省钱）").tag(LiveProviders.vivicDive)
+                        if ![LiveProviders.vivicDefault, LiveProviders.vivicDive].contains(state.liveProvider) {
+                            Text(state.liveProvider).tag(state.liveProvider)
+                        }
+                    }
+                    .labelsHidden()
+                }
+
                 fieldRow(label: "语音地址") {
                     TextField("wss://edsionc.top/duplex/v1/realtime", text: $voiceURL)
                         .font(T.mono)
                         .textFieldStyle(.roundedBorder)
                 }
 
-                fieldRow(label: "API Key") {
-                    if hasVoiceKey && !replacingVoiceKey {
-                        HStack {
-                            Label("已保存在系统钥匙串", systemImage: "checkmark.circle.fill")
-                                .font(T.callout)
-                                .foregroundStyle(P.landed)
-                            Spacer()
-                            Button("更换") { replacingVoiceKey = true }
-                                .buttonStyle(LinkButton())
-                        }
-                    } else {
-                        SecureField("粘贴 Vivic Live 语音密钥（不填也能用本机离线语音）", text: $voiceKey)
-                            .font(T.mono)
-                            .textFieldStyle(.roundedBorder)
-                    }
-                }
+                keyField("Vivic Live API Key", saved: hasVoiceKey, value: $voiceKey, replacing: $replacingVoiceKey)
             }
         }
         .padding(14)
@@ -200,30 +243,6 @@ struct SettingsView: View {
                 .font(T.body)
             Toggle("教学/后台模式显示彩色 AI 指针（前台操控使用真鼠标配彩色拖尾）", isOn: $state.showBuddy)
                 .font(T.body)
-            HStack {
-                Text("本机语音识别模型")
-                    .font(T.body)
-                    .foregroundStyle(P.ink)
-                Spacer()
-                Picker("", selection: $state.localASRModel) {
-                    Text("自动").tag("auto")
-                    Text("轻快").tag("sensevoice")
-                    Text("高精度").tag("qwen3-asr")
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 210)
-            }
-            Text("开启持续监听时麦克风保持常开（系统橙色指示灯亮起），音频仅在本机识别；首次使用自动从国内镜像下载并校验 SHA-256。≥14 GB 内存默认高精度（约 940 MB，运行约占 2.2 GB 内存）；8 GB 内存默认轻快（约 240 MB，运行约占 0.9 GB 内存），建议保持「自动」或「轻快」。")
-                .font(T.caption)
-                .foregroundStyle(P.ink3)
-                .fixedSize(horizontal: false, vertical: true)
-            if state.localASRModel == "qwen3-asr" && ProcessInfo.processInfo.physicalMemory < 14 * 1024 * 1024 * 1024 {
-                Text("当前 Mac 内存低于 14 GB，高精度模式约占 2.2 GB 内存，可能引起卡顿，建议改回「自动」或「轻快」。")
-                    .font(T.caption)
-                    .foregroundStyle(P.holdDeep)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             HStack {
                 Text("屏幕边缘流光（后台/教学）")
                     .font(T.body)
@@ -307,16 +326,18 @@ struct SettingsView: View {
         errorNote = nil
         savedNote = nil
         let cleanURL = visionURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanURL.isEmpty else {
-            errorNote = "请先填写视觉模型接口地址"
-            return
-        }
-        guard let parsedVision = URL(string: cleanURL),
-              let vScheme = parsedVision.scheme?.lowercased(),
-              let vHost = parsedVision.host, !vHost.isEmpty,
-              vScheme == "https" || (vScheme == "http" && Disclosure.isLoopback(host: vHost)) else {
-            errorNote = "远端视觉地址请使用 https://（仅本机允许 http://）"
-            return
+        if visionMode == .gateway {
+            guard !cleanURL.isEmpty else {
+                errorNote = "请先填写视觉模型接口地址"
+                return
+            }
+            guard let parsedVision = URL(string: cleanURL),
+                  let vScheme = parsedVision.scheme?.lowercased(),
+                  let vHost = parsedVision.host, !vHost.isEmpty,
+                  vScheme == "https" || (vScheme == "http" && Disclosure.isLoopback(host: vHost)) else {
+                errorNote = "远端视觉地址请使用 https://（仅本机允许 http://）"
+                return
+            }
         }
         let cleanVoice = voiceURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanVoice.isEmpty {
@@ -328,19 +349,26 @@ struct SettingsView: View {
                 return
             }
         }
-        guard hasVisionKey || !visionKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            errorNote = "请先填写视觉模型 API Key"
+        let selectedKey = visionMode == .deepSeek ? deepSeekKey : visionKey
+        let hasSavedKey = visionMode == .deepSeek ? hasDeepSeekKey : hasGatewayKey
+        guard hasSavedKey || !selectedKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            errorNote = visionMode == .deepSeek ? "请先填写 DeepSeek API Key" : "请先填写视觉模型 API Key"
             return
         }
         let ok = state.saveSimpleConnection(
             visionURL: cleanURL,
             visionModel: visionModel,
-            visionKey: visionKey.isEmpty ? nil : visionKey,
+            visionKey: selectedKey,
             voiceURL: cleanVoice,
-            voiceKey: voiceKey.isEmpty ? nil : voiceKey
+            voiceKey: voiceKey.isEmpty ? nil : voiceKey,
+            voiceProvider: voiceProvider,
+            visionMode: visionMode,
+            deepSeekKey: deepSeekKey
         )
         if ok {
             visionKey = ""
+            deepSeekKey = ""
+            replacingDeepSeekKey = false
             voiceKey = ""
             replacingVisionKey = false
             replacingVoiceKey = false

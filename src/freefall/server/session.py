@@ -23,7 +23,7 @@ from ..audio.stt import AudioTooLong, MissingSTTKey, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
 from ..brain.prompt import BACKGROUND_HINT
-from ..commands import PIXELS
+from ..commands import PIXELS, Command, parse_line
 from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
@@ -221,6 +221,8 @@ class Session:
         self._last_note_id = 0
         self.serial = 0
         self.sent_cmd_id = None  # the last cmd_id sent in computer.commands (dispatch.py)
+        self._sticky_cmd_id = None
+        self._sticky_budget = draw.DrawBudget()
         self.pending = {}
         self.audio = bytearray()
         # Push to talk ran past MAX_TALK_S: the rest is dropped and input.audio.end says so.
@@ -813,7 +815,7 @@ class Session:
         if kind == 2:
             if self._live_starting is not None:
                 # Continuous mic audio is neither push-to-talk nor a backlog
-                # of commands to replay once the local models are ready.
+                # of commands to replay once the listener is ready.
                 return
             if len(payload) % 2:
                 self.audio.clear()
@@ -1020,10 +1022,10 @@ class Session:
                         self.mode = "dry-run"
             case "computer.command.results":
                 for r in d["results"]:
-                    if r["cmd_id"] == getattr(self, "cmd_id", None):
+                    if r["cmd_id"] in (getattr(self, "cmd_id", None), self._sticky_cmd_id):
                         self.resolve(r["cmd_id"], r)
             case "confirm.reply":
-                if d["confirm_id"] != getattr(self, "cmd_id", None):
+                if d["confirm_id"] not in (getattr(self, "cmd_id", None), self._sticky_cmd_id):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
                 await self.stop()
@@ -1049,8 +1051,12 @@ class Session:
                     return
                 spec = d.get("provider") or self.cfg.live_provider
                 speak = d.get("speak") is True
-                if isinstance(spec, str) and split_spec(spec)[0] in ("local-listen", "local"):
-                    self._live_starting = asyncio.create_task(self._start_local(spec, speak), name=spec)
+                if (
+                    isinstance(spec, str)
+                    and split_spec(spec)[0] in ("deepseek-listen", "cloud-listen")
+                    and not voice_stays_local(self.cfg)
+                ):
+                    self._live_starting = asyncio.create_task(self._start_listen(spec, speak), name=spec)
                 else:
                     with suppress(LiveStartError):
                         await self.live_start(d.get("provider"), speak=speak)
@@ -1364,13 +1370,7 @@ class Session:
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
         if routine is None and key is None and provider is None:
-            # Browser shortcuts need the app input goes to: the target, else
-            # the app the client reports in front (None when it does not say).
-            front = self.state.get("frontmost_app")
-            app = self.target_app or (front if isinstance(front, str) else None)
-            intent = instant.match(
-                text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
-            )
+            intent = instant.match_session(text, self)
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
         effective_mode = mode or self.mode
@@ -1672,7 +1672,7 @@ class Session:
         await self.label("Listening")
 
     # ------------------------------------------------------------- live mode
-    async def _start_local(self, spec, speak):
+    async def _start_listen(self, spec, speak):
         try:
             with suppress(LiveStartError):  # live.state already reported the error
                 await self.live_start(spec, speak)
@@ -1689,7 +1689,7 @@ class Session:
         return None
 
     async def live_start(self, provider=None, speak=False):
-        from ..live import LiveAgent, ProviderGrounder, Resolver, make_backend
+        from ..live import LIVE_VENDORS, LiveAgent, ProviderGrounder, Resolver, make_backend
 
         if (
             self.live is not None
@@ -1701,7 +1701,7 @@ class Session:
         if provider is not None and not isinstance(provider, str):
             raise ValueError("invalid live provider")
         spec = provider or cfg.live_provider
-        if voice_stays_local(cfg) and split_spec(spec)[0] not in ("fake", "local-listen", "local"):
+        if voice_stays_local(cfg) and split_spec(spec)[0] != "fake":
             # Live streams the microphone to its model; "voice stays on this
             # Mac" (stt = whisper-local) rules that out, so refuse in code.
             await self.emit(
@@ -1713,7 +1713,8 @@ class Session:
             raise ValueError("live mode is off while voice stays on this Mac")
         backend = agent = None
         try:
-            backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms)
+            playback = {"speak": speak} if LIVE_VENDORS.get(split_spec(spec)[0]) == "vivic" else {}
+            backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms, **playback)
             bind = getattr(backend, "bind_session", None)
             if bind is not None:
                 bind(self)
@@ -1850,6 +1851,37 @@ class Session:
             yield True
         finally:
             self.acting, self.acting_owner = False, None
+
+    async def live_sticky(self, text: str | None) -> dict:
+        """A named overlay only. Never borrow the planner's command ID, turn or input state."""
+        if self.local or "draw" not in self.capabilities:
+            return {"ok": False, "error": "当前客户端不支持便签"}
+        frame = self.ring.newest()
+        if not frame or (self.fresh_after is not None and frame.t <= self.fresh_after):
+            return {"ok": False, "error": "还没有获取到屏幕画面"}
+        self.validate_mode(self.mode)
+        line = "erase @vivic_sticky"
+        if text is not None:
+            line = f"card {int(frame.width * 0.78)} {int(frame.height * 0.22)} {quote(text)} @vivic_sticky"
+        cmd = parse_line(line, width=frame.width, height=frame.height)
+        if not isinstance(cmd, Command) or cmd.verb not in ("card", "erase") or cmd.args.get("id") != "vivic_sticky":
+            return {"ok": False, "error": "便签内容不可显示"}
+        self._sticky_budget.new_turn()
+        if self._sticky_budget.check(cmd, self.clock.now()):
+            return {"ok": False, "error": "便签更新过快"}
+        verdict = await WireGate(self, None).assess(cmd, frame)
+        if verdict.action != "allow" or self.stopping or self.guard_tripped() or self._sticky_cmd_id is not None:
+            return {"ok": False, "error": "暂时无法更新便签"}
+        # This overlay must not advance the focus serial used by the safety gate.
+        cid = self._sticky_cmd_id = "sticky_" + uuid.uuid4().hex
+        item = dict(cmd_id=cid, line=cmd.raw, seq=frame.seq, frame_seq=frame.seq, mode=self.mode)
+        try:
+            reply = await self.request(cid, "computer.commands", 5, cmds=[item])
+        finally:
+            self._sticky_cmd_id = None
+        if not reply or reply.get("ok") is not True:
+            return {"ok": False, "error": (reply or {}).get("error") or "便签未收到客户端确认"}
+        return {"ok": True, "summary": "桌面便签已收起" if text is None else "便签已贴在桌面右上角"}
 
     async def live_act(self, lines):
         """Live tool `act`: the same path as MCP act (safety gate, modes).

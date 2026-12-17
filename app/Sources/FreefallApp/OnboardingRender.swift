@@ -15,8 +15,6 @@ enum OnboardingRender {
         var guide: GuidePhase = .idle
         /// Accessibility, Screen Recording, Microphone; nil = this Mac's real state.
         var grants: [Bool]? = [true, false, false]
-        /// The speech installer as shown (no brain is asked).
-        var speech: SpeechInstall = OnboardingRender.speech()
         var keyCheck: KeyCheckPhase = .idle
         var manualOpen: Bool?
         var setup: (AppState) -> Void = { _ in }
@@ -36,14 +34,6 @@ enum OnboardingRender {
     /// Fake accounts for the agent page: no CLI runs while rendering.
     static func accounts(_ signedIn: [AgentCLI]) -> [AgentCLI: AgentAccount] {
         Dictionary(uniqueKeysWithValues: AgentCLI.allCases.map { ($0, signedIn.contains($0) ? .signedIn : .missing) })
-    }
-
-    /// A fake installer state: `ready` installed, `downloading` at `progress`.
-    nonisolated static func speech(ready: [String] = [], downloading: String? = nil, progress: Double = 0) -> SpeechInstall {
-        var s = SpeechInstall()
-        for m in LocalSpeechModel.all { s.status(line: "\(m.id) \(ready.contains(m.id) ? "ready" : "missing")") }
-        if let downloading, s.begin(downloading) { s.install(line: "progress \(progress)") }
-        return s
     }
 
     static let shots: [Shot] = [
@@ -71,10 +61,8 @@ enum OnboardingRender {
         Shot(name: "2-permissions-none", step: .permissions, grants: [false, false, false]),
         Shot(name: "2-permissions-all", step: .permissions, grants: [true, true, true]),
         Shot(name: "3-voice", step: .voice),
-        Shot(name: "3-voice-downloading", step: .voice,
-             speech: speech(ready: ["whisper:small"], downloading: LocalSpeechModel.defaultID, progress: 0.68)),
-        Shot(name: "3-voice-ready", step: .voice, speech: speech(ready: [LocalSpeechModel.defaultID])) { s in
-            s.speechModel = LocalSpeechModel.defaultID
+        Shot(name: "3-voice-ready", step: .voice) { s in
+            s.keyIsSaved = { $0 == "DEEPSEEK_API_KEY" }
             s.voiceOn = true
         },
         Shot(name: "4-practice", step: .practice),
@@ -90,13 +78,11 @@ enum OnboardingRender {
         s.model = "gpt-6-luna"
         s.chatgptSignIn = .missing
         s.agentAccounts = accounts([])
-        s.speechModel = ""
         s.captureMode = .screen
         s.privateApp = ""
         s.mode = .background
         s.voiceOn = false
         s.voiceEngine = .system
-        s.voiceLocal = false
         s.confirmRisky = true
         s.demo = .idle
         s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: false)))
@@ -123,7 +109,7 @@ enum OnboardingRender {
                 let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                 app.appearance = appearance
                 let view = OnboardingView(state: state, flow: .walked(to: shot.step), guide: shot.guide,
-                                          previewGrants: shot.grants, speechPreview: shot.speech,
+                                          previewGrants: shot.grants,
                                           keyCheck: shot.keyCheck, manualOpen: shot.manualOpen)
                     .environment(\.onboardingStatic, true)
                     .environment(\.colorScheme, scheme)

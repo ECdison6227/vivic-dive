@@ -79,12 +79,14 @@ class VivicLiveBackend:
         api_key: str | None = None,
         base_url: str | None = None,
         speaker: str | None = None,
+        speak: bool = True,
         user: str = "vivic-dive",
         cards: bool = True,
         delegation_announce: str = "auto",
         connect_timeout_s: float = 15.0,
     ) -> None:
         self.model = (model or DEFAULT_VIVIC_MODEL).strip()
+        self.silent_output = self.model == "vivic-live-dive" or speak is False
         self.name = f"vivic:{self.model}"
         self.base_url = (base_url or os.environ.get("VIVIC_VOICE_URL") or DEFAULT_VIVIC_URL).strip()
         self._api_key = (api_key or "").strip()
@@ -114,7 +116,7 @@ class VivicLiveBackend:
         self._delegation_calls: set[str] = set()
         self._pending_delegations: dict[int, str] = {}
         self._pending_tool_calls: dict[int, str] = {}
-        self._early_completions: dict[int, tuple[str, str]] = {}
+        self._early_completions: dict[int, tuple[str, str, bool]] = {}
         self.session_id: str | None = None
         self.frames_sent: int = 0
 
@@ -193,18 +195,17 @@ class VivicLiveBackend:
         )
         await self._wait_for_action("session_attached")
 
-        # 2. Configure 24 kHz client-paced PCM16 output
-        await self._send_json(
-            {
-                "action": "media.configure",
-                "output_audio": {"format": "pcm16", "sample_rate": self.output_rate},
-                "playback": "client",
-            }
-        )
-
-        # 3. Optional preferred speaker
-        if self.speaker:
-            await self._send_json({"action": "change_voice", "voice_name": self.speaker})
+        # Client-paced playback makes the gateway wait for speaker receipts.
+        if not self.silent_output:
+            await self._send_json(
+                {
+                    "action": "media.configure",
+                    "output_audio": {"format": "pcm16", "sample_rate": self.output_rate},
+                    "playback": "client",
+                }
+            )
+            if self.speaker:
+                await self.change_voice(self.speaker)
 
         # 4. Register persona + tools
         vivic_tools = []
@@ -229,6 +230,7 @@ class VivicLiveBackend:
                     "tools": vivic_tools,
                     "cards": self.cards,
                     "delegation_announce": self.delegation_announce,
+                    **({"output_voice": "off"} if self.silent_output else {}),
                 },
             }
         )
@@ -339,9 +341,10 @@ class VivicLiveBackend:
         clean = content.strip()[:1800]
         if not clean:
             return
+        settle_silently = self.silent_output or (silent and status == "completed")
         pending_cid: str | None = None
         pending_tid: int | None = None
-        if status in ("completed", "failed", "cancelled"):
+        if delegation_id is None and status in ("completed", "failed", "cancelled"):
             if task_id is not None and task_id in self._pending_tool_calls:
                 pending_tid = task_id
                 pending_cid = self._pending_tool_calls[task_id]
@@ -349,15 +352,15 @@ class VivicLiveBackend:
                 pending_tid, pending_cid = next(iter(self._pending_tool_calls.items()))
         if pending_cid:
             next_hint = (
-                "操作已静默完成，屏幕已更新，无需语音播报。"
-                if (silent and status == "completed")
+                "操作已结束，无需语音播报。"
+                if settle_silently
                 else "操作已结束并核实，请直接用一句简短自然的话告诉用户结果，无需再次调用 look 或 operate。"
             )
             out = json.dumps(
                 {
                     "ok": status == "completed",
                     "cancelled": status == "cancelled",
-                    "silent": bool(silent and status == "completed"),
+                    "silent": settle_silently,
                     "summary": clean[:1600],
                     "next": next_hint,
                 },
@@ -374,14 +377,10 @@ class VivicLiveBackend:
                     },
                 }
             )
-            if status != "cancelled" and not (silent and status == "completed"):
+            if status != "cancelled" and not settle_silently:
                 await self._send_json({"action": "response.create", "response": {"call_ids": [pending_cid]}})
             if pending_tid is not None:
                 self._pending_tool_calls.pop(pending_tid, None)
-            return
-        if silent and status == "completed" and delegation_id is None and task_id not in self._pending_delegations:
-            # Pure silent completion without a held remote call: record silently as thinking context, never trigger TTS.
-            await self.push_thinking(f"[已静默完成] {clean}")
             return
         payload: dict[str, Any] = {
             "action": "session.commentary.append",
@@ -399,11 +398,17 @@ class VivicLiveBackend:
                 resolved_dlg_tid, resolved_dlg = next(iter(self._pending_delegations.items()))
             elif task_id is not None:
                 # Task finished before send_tool_result bound call_id: cache briefly to prevent dangling calls.
-                self._early_completions[task_id] = (status, clean)
+                self._early_completions[task_id] = (status, clean, settle_silently)
                 if len(self._early_completions) > 32:
                     self._early_completions.pop(next(iter(self._early_completions)))
         if resolved_dlg:
             payload["delegation_id"] = resolved_dlg
+            if self.silent_output:
+                payload["silent"] = True
+        elif settle_silently:
+            # Cache early completion above even if the tool call has not bound its id yet.
+            await self.push_thinking(clean)
+            return
         await self._send_json(payload)
         if resolved_dlg_tid is not None:
             self._pending_delegations.pop(resolved_dlg_tid, None)
@@ -426,7 +431,7 @@ class VivicLiveBackend:
             await self.push_commentary(summary, task_id=task_id, status=status)
 
     async def change_voice(self, voice_name: str) -> None:
-        if voice_name.strip():
+        if not self.silent_output and voice_name.strip():
             await self._send_json({"action": "change_voice", "voice_name": voice_name.strip()})
 
     async def send_tool_result(self, call_id: str, name: str, result: dict) -> None:
@@ -447,7 +452,7 @@ class VivicLiveBackend:
             if async_started and tid is not None:
                 early = self._early_completions.pop(tid, None)
                 if early is not None:
-                    await self.push_commentary(early[1], delegation_id=call_id, status=early[0])
+                    await self.push_commentary(early[1], delegation_id=call_id, status=early[0], silent=early[2])
                 else:
                     self._pending_delegations[tid] = call_id
                     await self.push_thinking(summary, delegation_id=call_id)
@@ -459,15 +464,21 @@ class VivicLiveBackend:
             self._pending_tool_calls[tid] = call_id
             early = self._early_completions.pop(tid, None)
             if early is not None:
-                await self.push_commentary(early[1], task_id=tid, status=early[0])
+                await self.push_commentary(early[1], task_id=tid, status=early[0], silent=early[2])
             return
         safe_res = dict(result)
+        if self.silent_output:
+            safe_res["silent"] = True
         if isinstance(safe_res.get("summary"), str):
             safe_res["summary"] = safe_res["summary"][:1800]
         output = json.dumps(safe_res, ensure_ascii=False)
         if len(output) > 7600:
             output = json.dumps(
-                {"ok": bool(result.get("ok", True)), "summary": str(result.get("summary") or "")[:1800]},
+                {
+                    "ok": bool(result.get("ok", True)),
+                    "summary": str(result.get("summary") or "")[:1800],
+                    "silent": bool(safe_res.get("silent")),
+                },
                 ensure_ascii=False,
             )
         await self._send_json(
@@ -481,22 +492,22 @@ class VivicLiveBackend:
                 },
             }
         )
-        if not result.get("silent"):
+        if not safe_res.get("silent"):
             await self._send_json({"action": "response.create", "response": {"call_ids": [call_id]}})
 
     # ------------------------------------------------------- playback receipts
     async def ack_chunk(self, run_id: str, chunk_id: str) -> None:
-        if not run_id or not chunk_id:
+        if self.silent_output or not run_id or not chunk_id:
             return
         await self._send_json({"action": "playback.chunk.completed", "run_id": run_id, "chunk_id": chunk_id})
 
     async def report_playback_completed(self, run_id: str) -> None:
-        if not run_id:
+        if self.silent_output or not run_id:
             return
         await self._send_json({"action": "playback.completed", "run_id": run_id})
 
     async def report_playback_stopped(self, run_id: str, played_audio_ms: float) -> None:
-        if not run_id:
+        if self.silent_output or not run_id:
             return
         await self._send_json(
             {
@@ -514,6 +525,8 @@ class VivicLiveBackend:
         try:
             async for raw in self._ws:
                 if isinstance(raw, bytes):
+                    if self.silent_output:
+                        continue
                     pcm24 = resample_pcm16(raw, self.output_rate, 24_000) if self.output_rate != 24_000 else raw
                     yield LiveEvent(
                         kind="audio_out",
@@ -560,6 +573,8 @@ class VivicLiveBackend:
                     meta={"turn": data.get("turn", ""), "revised": action == "input.transcript.revised"},
                 )
             ]
+        if self.silent_output and action in ("response.audio.started", "response.audio.context"):
+            return []
         if action == "response.audio.started":
             self._active_run_id = str(data.get("run_id") or "")
             self._active_audio_text = ""
@@ -588,6 +603,11 @@ class VivicLiveBackend:
             ]
         if action == "output.transcript.updated":
             snap = str(data.get("text") or "")
+            run_id = str(data.get("run_id") or "")
+            silent = self.silent_output or data.get("silent_output") is True
+            if silent and run_id and run_id != self._active_run_id:
+                self._active_run_id = run_id
+                self._active_audio_text = ""
             delta = snap[len(self._active_audio_text) :] if snap.startswith(self._active_audio_text) else snap
             self._active_audio_text = snap
             if not delta:
@@ -597,12 +617,12 @@ class VivicLiveBackend:
                     kind="transcript_out",
                     text=delta,
                     final=False,
-                    meta={"run_id": data.get("run_id", ""), "full": snap},
+                    meta={"run_id": run_id, "full": snap, "silent_output": silent},
                 )
             ]
         if action == "output.transcript.done":
             snap = str(data.get("text") or "")
-            self._active_audio_text = snap
+            self._active_audio_text = ""
             return [LiveEvent(kind="turn_complete", text=snap, final=True, meta={"run_id": data.get("run_id", "")})]
         if action == "response.audio.stop":
             run_id = str(data.get("run_id") or self._active_run_id or "")
@@ -619,6 +639,7 @@ class VivicLiveBackend:
                 )
             ]
         if action == "response.ended":
+            self._active_audio_text = ""
             return [
                 LiveEvent(
                     kind="run_ended", meta={"run_id": data.get("run_id", ""), "status": data.get("status", "completed")}
@@ -700,4 +721,5 @@ def create(model: str, config, **kw) -> VivicLiveBackend:
         api_key=config.api_key("vivic"),
         base_url=raw_url,
         speaker=os.environ.get("VIVIC_VOICE_SPEAKER", ""),
+        speak=kw.get("speak", True),
     )

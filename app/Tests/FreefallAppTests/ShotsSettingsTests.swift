@@ -23,6 +23,7 @@ import Testing
     _ = NSApplication.shared
     let state = onboardingState()
     state.live = true
+    state.provider = "OpenAI-Compatible"
     let host = NSHostingController(rootView: SettingsView(state: state))
     let size = host.sizeThatFits(in: CGSize(width: 480, height: 900))
     #expect(size.width == 480)
@@ -58,4 +59,22 @@ private final class MemoryDefaults: UserDefaults {
     AppState.store.set("Demo", forKey: marker)
     #expect(AppState.store.string(forKey: marker) == "Demo")
     #expect(UserDefaults.standard.object(forKey: marker) == nil)
+}
+
+@MainActor
+@Test func deepSeekSetupOnlyNeedsItsOwnKeyAndGatewayCanBeTextOnly() {
+    let state = onboardingState()
+    state.onboarded = true
+    state.provider = "DeepSeek"
+    state.keyIsSaved = { $0 == "OPENAI_COMPATIBLE_API_KEY" }
+    #expect(AppWindows.reopenWindow(for: state) == "settings")
+    state.keyIsSaved = { $0 == "DEEPSEEK_API_KEY" }
+    #expect(AppWindows.reopenWindow(for: state) == nil)
+    state.provider = "OpenAI-Compatible"
+    state.openaiCompatibleBaseURL = "https://vision.example.org/v1"
+    #expect(state.needsSimpleSetup)
+    state.keyIsSaved = { $0 == "OPENAI_COMPATIBLE_API_KEY" }
+    #expect(!state.needsSimpleSetup)
+    state.openaiCompatibleBaseURL = "  "
+    #expect(state.needsSimpleSetup)
 }

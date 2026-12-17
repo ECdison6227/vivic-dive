@@ -4,6 +4,7 @@ import json
 import httpx
 import pytest
 
+from freefall.commands import NORM1000
 from freefall.config import Config, load_config, split_spec
 from freefall.decide import get_decider
 from freefall.providers import _http, get_provider
@@ -126,7 +127,7 @@ def test_deepseek_stream(mock, monkeypatch):
         )
     )
     p = get_provider("deepseek:deepseek-flash", cfg_with(monkeypatch, DEEPSEEK_API_KEY="d"))
-    assert p.name == "deepseek:deepseek-flash"
+    assert p.name == "deepseek:deepseek-flash" and p.coordinate_space == NORM1000
     assert collect(p) == ["click 1 2\n"]  # reasoning never reaches the command parser
     assert str(seen[0].url) == "https://api.deepseek.com/chat/completions"
     assert seen[0].headers["authorization"] == "Bearer d"
@@ -237,6 +238,7 @@ def test_working_folder_config_cannot_pick_where_voice_or_screen_go(tmp_path, mo
     [
         # Live mode streams screen frames and the microphone to this company.
         ("live_provider", "openai-realtime:gpt-realtime"),
+        ("voice_router", "openai:gpt-6-luna"),
         # The grounder gets screen crops to find what Live points at.
         ("grounder", "openrouter:some/other-model"),
         # Session logs and run records must not land in a folder the repo

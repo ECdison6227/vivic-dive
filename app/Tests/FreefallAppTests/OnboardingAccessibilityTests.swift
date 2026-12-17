@@ -46,7 +46,6 @@ func onboardingState() -> AppState {
     s.keyIsSaved = { _ in false }
     s.chatgptSignIn = .chatgpt  // no `codex` process in tests
     s.agentAccounts = [.codex: .signedIn, .claude: .missing, .antigravity: .missing]  // no CLI runs in tests
-    s.speechModel = ""
     s.provider = "OpenAI"
     s.model = "gpt-6-luna"
     s.captureMode = .screen
@@ -64,10 +63,7 @@ func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibility
     OBAccessibilityLog.entries = []
     OBAccessibilityLog.recording = true
     defer { OBAccessibilityLog.recording = false }
-    var install = SpeechInstall()  // no brain is asked in tests
-    for m in LocalSpeechModel.all { install.status(line: "\(m.id) missing") }
-    let r = ImageRenderer(content: OnboardingView(state: state, flow: .walked(to: step), previewGrants: [true, false, false],
-                                                  speechPreview: install)
+    let r = ImageRenderer(content: OnboardingView(state: state, flow: .walked(to: step), previewGrants: [true, false, false])
         .environment(\.onboardingStatic, true))
     r.scale = 0.25  // only the view bodies matter here, not the pixels
     let image = r.cgImage
@@ -83,8 +79,8 @@ let expectedLabels: [OnboardingStep: [String]] = [
              "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
     .permissions: ["Step 2 of 3: Permissions", "Let Freefall see, hear and act", "Accessibility: ", "Screen Recording: ",
                    "Microphone: ", "Back", "Continue"],
-    .voice: ["Step 3 of 3: Voice", "Talk to it", "to start continuous listening", "Speech to text", "Download Parakeet v3",
-             "Cloud speech to text", "Also speak replies", "Reply voice: On this Mac", "Reply voice: OpenAI",
+    .voice: ["Step 3 of 3: Voice", "Talk to it", "to start continuous listening", "Speech to text",
+             "DeepSeek cloud speech to text", "Also speak replies", "Reply voice: On this Mac", "Reply voice: OpenAI",
              "Play a test reply", "Skip", "Continue"],
     .practice: ["Practice, optional", "Try it safely", "Show me", "Practice: ", "on your screen", "Mode: Background",
                 "Mode: Guide", "Press Escape twice to stop everything", "asks first", "to open Freefall from any app",

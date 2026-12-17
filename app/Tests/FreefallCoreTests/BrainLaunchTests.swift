@@ -20,14 +20,25 @@ import Testing
 
     @Test func brainGetsTheSelectedProvidersKeyNotEveryKey() {
         #expect(BrainLaunch.brainKeyAccounts(provider: "OpenRouter", liveProvider: "gemini-live:gemini-4-live")
-            == ["OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"])
+            == ["OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY"])
         #expect(BrainLaunch.brainKeyAccounts(provider: "OpenRouter", liveProvider: "vivic:duplex-live-1")
-            == ["OPENROUTER_API_KEY", "VIVIC_VOICE_KEY", "OPENAI_API_KEY"])
+            == ["OPENROUTER_API_KEY", "VIVIC_VOICE_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY"])
         #expect(BrainLaunch.brainKeyAccounts(provider: "Anthropic", liveProvider: "openai-realtime:gpt-realtime")
-            == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"])
-        #expect(BrainLaunch.brainKeyAccounts(provider: "Demo", liveProvider: "gemini-live:x") == ["GEMINI_API_KEY", "OPENAI_API_KEY"])
+            == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY"])
+        #expect(BrainLaunch.brainKeyAccounts(provider: "Demo", liveProvider: "gemini-live:x") == ["GEMINI_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY"])
         #expect(!BrainLaunch.brainKeyAccounts(provider: "OpenAI", liveProvider: "openai:x").contains("OPENROUTER_API_KEY"))
         #expect(!BrainLaunch.brainKeyAccounts(provider: "OpenAI", liveProvider: "openai-realtime:x").contains("VIVIC_VOICE_KEY"))
+    }
+
+    @Test func deepSeekIsAlwaysAvailableToTheListenerAndNeverDuplicated() {
+        for live in ["deepseek-listen:asr", "cloud-listen:asr", "vivic:vivic-live-dive", "vivic:duplex-live-1"] {
+            let shared = BrainLaunch.brainKeyAccounts(provider: "DeepSeek", liveProvider: live)
+            #expect(shared.filter { $0 == "DEEPSEEK_API_KEY" }.count == 1)
+            #expect(!shared.contains("OPENAI_COMPATIBLE_API_KEY"))
+            let gateway = BrainLaunch.brainKeyAccounts(provider: "OpenAI-Compatible", liveProvider: live)
+            #expect(gateway.contains("OPENAI_COMPATIBLE_API_KEY"))
+            #expect(gateway.filter { $0 == "DEEPSEEK_API_KEY" }.count == 1)
+        }
     }
 
     @Test func childEnvironmentCarriesKeysAndOnlyTheirNames() {

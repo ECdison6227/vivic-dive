@@ -875,3 +875,130 @@ def test_ax_frontmost_capability_gates_fullscreen_drive_elements(tmp_path):
         await s_refused.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "model,speak,silent",
+    [("vivic-live-dive", True, True), ("duplex-live-1", False, True), ("duplex-live-1", True, False)],
+)
+def test_vivic_session_negotiates_output_and_forwards_text(monkeypatch, tmp_path, model, speak, silent):
+    """Exercise the real session and event pump without a socket or speaker."""
+
+    async def run():
+        sent, transcripts, audio = [], [], []
+        received = asyncio.Event()
+        incoming = asyncio.Queue()
+
+        class Gateway:
+            async def send(self, raw):
+                msg = json.loads(raw)
+                sent.append(msg)
+                if msg["action"] == "attach_session":
+                    incoming.put_nowait('{"action":"session_attached","data":{"session_id":"test"}}')
+                elif msg["action"] == "session.update":
+                    incoming.put_nowait('{"action":"session.updated"}')
+
+            async def recv(self):
+                return await incoming.get()
+
+            async def __aiter__(self):
+                while True:
+                    yield await self.recv()
+
+            async def close(self):
+                pass
+
+        async def connect(url, **kwargs):
+            assert f"model={model}" in url
+            return Gateway()
+
+        async def emit(kind, **data):
+            if kind == "live.transcript":
+                transcripts.append(data["text"])
+                if len(transcripts) == 4:
+                    received.set()
+
+        async def media(kind, payload):
+            audio.append((kind, payload))
+
+        monkeypatch.setattr(websockets, "connect", connect)
+        monkeypatch.setenv("VIVIC_VOICE_URL", "ws://127.0.0.1:18790")
+        monkeypatch.setenv("VIVIC_VOICE_SPEAKER", "test")
+        s = Session(Config(provider="fake:demo", decider="local", grounder="", data_dir=str(tmp_path)))
+        s.emit, s.emit_media = emit, media
+        try:
+            await s.receive(json.dumps({"type": "live.start", "data": {"provider": f"vivic:{model}", "speak": speak}}))
+            b = s.live.backend
+            assert b.silent_output is silent
+            (settings,) = [m["session"] for m in sent if m["action"] == "session.update"]
+            assert settings.get("output_voice") == ("off" if silent else None)
+            assert any(m.get("playback") == "client" for m in sent) is not silent
+            assert any(m["action"] == "change_voice" for m in sent) is not silent
+            if silent:
+                assert not any(m["action"] == "media.configure" for m in sent)
+
+            incoming.put_nowait('{"action":"response.audio.started","data":{"run_id":"one"}}')
+            incoming.put_nowait(b"pcm")
+            for action, text, rid in (
+                ("updated", "文件", "one"),
+                ("updated", "文件已保存", "one"),
+                ("done", "文件已保存", "one"),
+                ("updated", "文件已保存", "two"),
+            ):
+                incoming.put_nowait(
+                    json.dumps(
+                        {
+                            "action": f"output.transcript.{action}",
+                            "data": {"text": text, "run_id": rid, "silent_output": silent},
+                        }
+                    )
+                )
+            await asyncio.wait_for(received.wait(), 1)
+            assert transcripts == ["文件", "文件已保存", "文件已保存", "文件已保存"]
+            assert audio == ([] if silent else [(3, b"pcm")])
+            if silent:
+                assert not s.ledger.runs
+            await b.ack_chunk("one", "chunk")
+            await b.report_playback_completed("one")
+            await b.report_playback_stopped("two", 250)
+            assert sum(m["action"].startswith("playback.") for m in sent) == (0 if silent else 3)
+            await b.send_tool_result("look1", "look", {"ok": True, "answer": "文件已保存"})
+            assert any(m["action"] == "response.create" for m in sent) is not silent
+            assert not s.live.metrics.errors
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_silent_results_settle_direct_queued_early_and_delegated_calls():
+    async def run():
+        sent = []
+
+        class Gateway(VivicLiveBackend):
+            async def _send_json(self, payload):
+                sent.append(payload)
+
+        b = Gateway("vivic-live-dive", base_url="ws://127.0.0.1:18790")
+        await b.send_tool_result("look", "look", {"ok": True, "answer": "保存成功"})
+        await b.send_tool_result("err", "look", {"ok": False, "error": "无画面"})
+        await b.send_tool_result("large", "hub", {"ok": True, "items": ["x" * 8000]})
+        for tid, status in enumerate(("completed", "failed", "cancelled"), 1):
+            await b.send_tool_result(f"q{tid}", "operate", {"ok": True, "task_id": tid, "status": "queued"})
+            await b.push_commentary("结果", task_id=tid, status=status)
+        await b.push_commentary("完成", task_id=4, silent=True)
+        await b.send_tool_result("early", "operate", {"ok": True, "task_id": 4, "status": "queued"})
+        b._delegation_calls.add("dlg")
+        await b.send_tool_result("dlg", "operate", {"ok": True, "task_id": 5, "status": "active"})
+        await b.push_commentary("结束", task_id=5, status="failed")
+        await b.push_commentary("普通进度")
+        assert not b._pending_tool_calls and not b._pending_delegations
+        assert not any(m["action"] == "response.create" for m in sent)
+        outputs = [m["item"] for m in sent if m["action"] == "conversation.item.create"]
+        assert [item["call_id"] for item in outputs] == ["look", "err", "large", "q1", "q2", "q3", "early"]
+        assert all(json.loads(item["output"])["silent"] for item in outputs)
+        assert json.loads(outputs[5]["output"])["cancelled"]
+        (commentary,) = [m for m in sent if m["action"] == "session.commentary.append"]
+        assert commentary["delegation_id"] == "dlg" and commentary["silent"]
+
+    asyncio.run(run())

@@ -61,12 +61,10 @@ def _config_from_args(args) -> Config:
 
 def _key_vendor(spec: str) -> str | None:
     """The vendor whose key a spec needs (None = no key needed)."""
+    from .decide import DECIDERS
+
     vendor, rest = split_spec(spec)
-    if vendor in {
-        "local",
-        "local-listen",
-        "heuristic",
-        "none",
+    if DECIDERS.get(vendor) == "local" or vendor in {
         "fake",
         "nemotron",
         "ollama",
@@ -98,6 +96,8 @@ def _key_vendor(spec: str) -> str | None:
         "realtime": "openai",
         "vivic-live": "vivic",
         "duplex-live": "vivic",
+        "deepseek-listen": "deepseek",
+        "cloud-listen": "deepseek",
         "qwen": "dashscope",
         "qwen-omni": "dashscope",
     }.get(vendor, vendor)
@@ -1611,7 +1611,7 @@ def cmd_speech_model(args):
     """Short lines Freefall.app reads. status: "unavailable" (wrong Python), or
     "needs-runtime" if the local-stt extra is missing, then "<spec>
     ready|missing" per model. install: "progress 0.42" lines, then "ready"
-    or "error <why>". The local-stt extra ships with the brain; nothing here
+    or "error <why>". The local-stt extra is optional; nothing here
     installs Python packages."""
     import signal
     import threading

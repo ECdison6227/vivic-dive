@@ -13,7 +13,7 @@ import Foundation
 ///   played, and `onRunDrained` fires only after the server marks the run ended.
 public final class DuplexAudioEngine {
     private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
+    private lazy var player = AVAudioPlayerNode()
     private let playFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)!
 
     private let micLock = NSLock()

@@ -96,6 +96,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # Live mode streams screen frames and the microphone to live_provider,
         # and sends screen crops to the grounder.
         "live_provider",
+        "voice_router",
         "grounder",
         # Session logs and run records: a cloned repo must not turn logging on
         # or point it into a folder it controls, where it could be committed.
@@ -236,6 +237,7 @@ class Config:
 
     # live mode (README: Live mode)
     live_provider: str = "vivic:duplex-live-1"
+    voice_router: str = ""  # text-only mid-task routing, defaults to the planner
     grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
     live_silence_ms: int = 300  # end-of-speech silence before the live model answers
 

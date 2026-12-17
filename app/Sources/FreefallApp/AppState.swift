@@ -240,7 +240,7 @@ final class AppState: ObservableObject {
     /// disclosure names it, and accepting turns Live on.
     @Published var wantsLive = false
     /// Who receives data right now (with the Live model while Live is on or asked for).
-    var shownRecipients: [String] { recipients(includeLive: live || wantsLive) }
+    var shownRecipients: [String] { recipients(includeLive: cloudLiveActive || wantsLive) }
     /// Accepted, and the acceptance covers everyone who would receive data now.
     /// No frame is sent before this (connect() waits for it).
     var disclosureAccepted: Bool { consent.covers(shownRecipients) }
@@ -260,20 +260,8 @@ final class AppState: ObservableObject {
     var brainHealth: (Bool) -> Void = { _ in }
     /// The popover's "Download…" on the update note (set by the app delegate).
     var openUpdate: () -> Void = {}
-    /// Open-source local continuous-listening ASR model choice: "auto" | "sensevoice" | "qwen3-asr".
-    @Published var localASRModel: String {
-        didSet {
-            defaults.set(localASRModel, forKey: "localASRModel")
-            if localListenActive && oldValue != localASRModel {
-                setLocalListen(false)
-                setLocalListen(true)
-            }
-        }
-    }
-    /// True when the active always-on stream is the local open-source `local-listen` backend (not cloud Vivic Live).
-    @Published var localListenActive: Bool = false
-    /// "Voice stays on this Mac": speech-to-text on a local Whisper server (README: Voice that stays on your Mac).
-    @Published var voiceLocal: Bool { didSet { defaults.set(voiceLocal, forKey: "voiceLocal") } }
+    static let cloudListenProvider = "deepseek-listen:asr"
+    @Published var cloudListenActive = false
     /// Spoken language, ISO 639-1 ("" = detect).
     @Published var voiceLanguage: String { didSet { defaults.set(voiceLanguage, forKey: "voiceLanguage") } }
     /// How much pointer motion counts as "you took control" in Drive and Dry-run.
@@ -290,10 +278,10 @@ final class AppState: ObservableObject {
     @Published var voiceName: String { didSet { defaults.set(voiceName, forKey: "voiceName"); speechChanged() } }
     @Published var voiceRate: Double { didSet { defaults.set(voiceRate, forKey: "voiceRate"); speechChanged() } }
 
-    /// Vivic Live full-duplex plays spoken audio by default when Live is on;
+    /// Vivic Live plays spoken audio by default except in the text-only Dive model;
     /// other live providers play when Speak replies is enabled. Never in quietSessions.
     var liveVoice: Bool {
-        if quietSessions { return false }
+        if quietSessions || liveProvider == LiveProviders.vivicDive { return false }
         let vendor = liveProvider.split(separator: ":").first?.lowercased() ?? ""
         if ["vivic", "vivic-live", "duplex-live"].contains(vendor) { return true }
         return voiceOn
@@ -359,18 +347,8 @@ final class AppState: ObservableObject {
     @Published var label: BuddyState = .idle
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
-    @Published var listening = false
     @Published var live = false
     @Published var liveDetail: String?
-    /// The model that transcribes on this Mac (LocalSpeechModel id); "" = in the cloud.
-    @Published var speechModel: String {
-        didSet {
-            guard speechModel != oldValue else { return }
-            defaults.set(speechModel, forKey: "speechModel")
-            if !speechModel.isEmpty && live { endLive(notify: true) }
-            brainSettingsChanged()
-        }
-    }
     @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
     /// One line about the brain: who runs it, or what went wrong, in plain words.
     @Published var brainNote: String?
@@ -392,6 +370,7 @@ final class AppState: ObservableObject {
     let defaults: UserDefaults
     let overlay = OverlayController()
     let brain = BrainProcess()
+    var saveKey: (String, String) -> Bool = { KeychainStore.save($0, account: $1) }
     /// Keychain read for the brain we start; `--self-test` reads nothing.
     var brainKeys: ([String]) -> [String: String] = { KeychainStore.keys(for: $0) }
     /// Is a key saved for this account (existence only); `--shot` answers without the Keychain.
@@ -406,7 +385,7 @@ final class AppState: ObservableObject {
     var forcedMode: InputMode?
     var session: ClientSession?
     let mic = MicStreamer()
-    var cloudLiveActive: Bool { live && !localListenActive }
+    var cloudLiveActive: Bool { live && !cloudListenActive }
     var audioSeq: UInt32 = 0
     var confirmStarted: [String: Date] = [:]
     /// The brain session task and command ids belong to (set on connect).
@@ -434,8 +413,9 @@ final class AppState: ObservableObject {
         }
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .drive
         brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
-        provider = d.string(forKey: "provider") ?? "OpenAI-Compatible"
-        model = d.string(forKey: "model") ?? "qwen4-max"
+        let savedProvider = d.string(forKey: "provider") ?? "DeepSeek"
+        provider = savedProvider
+        model = d.string(forKey: "model") ?? BrainLaunch.provider(named: savedProvider).defaultModel
         openaiCompatibleBaseURL = d.string(forKey: "openaiCompatibleBaseURL") ?? ""
         vivicVoiceURL = d.string(forKey: "vivicVoiceURL") ?? "wss://edsionc.top/duplex/v1/realtime"
         driveConsent = d.object(forKey: "driveConsent") as? Bool ?? true
@@ -455,12 +435,9 @@ final class AppState: ObservableObject {
         captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
         privateApp = d.string(forKey: "privateApp") ?? ""
         consent = Disclosure.Consent()
-        speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
-        localASRModel = d.string(forKey: "localASRModel") ?? "auto"
-        voiceLocal = d.bool(forKey: "voiceLocal")
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
@@ -497,11 +474,10 @@ final class AppState: ObservableObject {
 
     var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
 
-    /// Voice flags for the brain we start (a brain someone else runs keeps its own).
-    /// The voice is set to stay on this Mac: the Whisper server or a speech
-    /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
-    var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
+    /// Override any legacy speech model in the local brain configuration.
+    var brainArguments: [String] {
+        ["--stt", "deepseek:asr"] + BrainLaunch.Voice(language: voiceLanguage).serveArguments
+    }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -512,23 +488,18 @@ final class AppState: ObservableObject {
     /// company from the recipients. The setting alone never counts.
     var voiceStaysLocal: Bool { BrainLaunch.Voice.staysLocal(brainReported: brainReportsVoiceLocal) }
 
-    /// "Voice stays on this Mac" turned on or off: Live streams the microphone
-    /// to its model, so turning it on ends Live; then restart our brain.
-    func setVoiceLocal(_ on: Bool) {
-        voiceLocal = on
-        if on && live { endLive(notify: true) }
-        brainSettingsChanged()
-    }
-
     // MARK: - What leaves the Mac
 
-    /// Who receives data: the model's company, the Live model's (only while
-    /// Live is on), and OpenAI when its key is saved (speech-to-text and the
-    /// safety check).
+    /// The planner, configured ASR, optional Live provider and safety checker.
     func recipients(includeLive: Bool) -> [String] {
-        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
-                              openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
-                              voiceLocal: voiceStaysLocal)
+        var names = Disclosure.recipients(provider: provider, model: model,
+                                          liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
+                                          openAIKey: keyIsSaved("OPENAI_API_KEY"), localBaseURL: localBaseURL,
+                                          voiceLocal: voiceStaysLocal)
+        if !voiceStaysLocal && keyIsSaved("DEEPSEEK_API_KEY") && !names.contains("DeepSeek") {
+            names.append("DeepSeek")
+        }
+        return names
     }
 
     /// Where the Local (Ollama) model runs, as the brain will read it.
@@ -556,12 +527,12 @@ final class AppState: ObservableObject {
     var sharedApp: String? { privateApp.isEmpty ? nil : privateApp }
 
     var menuBarActivity: MenuBarActivity {
-        MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening || live)
+        MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: live)
     }
 
     /// The streaming indicator line, while connected.
     var sendingText: String {
-        Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
+        Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: cloudLiveActive),
                              active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
     }
 
@@ -600,7 +571,7 @@ final class AppState: ObservableObject {
     }
 
     var menuBarTitle: String {
-        Disclosure.menuBarTitle(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
+        Disclosure.menuBarTitle(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: cloudLiveActive),
                                 active: menuBarActivity.isActive)
     }
 
@@ -611,7 +582,7 @@ final class AppState: ObservableObject {
 
     /// Keychain accounts handed to the brain we start, as environment variables
     /// of that process only: the selected provider's, the Live model's, and
-    /// OpenAI's (speech-to-text, safety checker). Read only for our own brain.
+    /// OpenAI's (safety checker) and DeepSeek's (ASR). Only for our own brain.
     var keyAccountsForBrain: [String] {
         BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: LiveProviders.forApp(liveProvider))
     }
@@ -693,38 +664,49 @@ final class AppState: ObservableObject {
         let read = self.brainKeys
         var extraEnv: [String: String] = [:]
         let customURL = self.openaiCompatibleBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !customURL.isEmpty { extraEnv["FREEFALL_OPENAI_COMPATIBLE_BASE_URL"] = customURL }
+        if self.provider == "OpenAI-Compatible", !customURL.isEmpty { extraEnv["FREEFALL_OPENAI_COMPATIBLE_BASE_URL"] = customURL }
         let voiceURL = self.vivicVoiceURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !voiceURL.isEmpty { extraEnv["VIVIC_VOICE_URL"] = voiceURL }
         self.brain.ensure(brainURL: url, providerSpec: self.providerSpec, arguments: self.brainArguments,
                           extraEnv: extraEnv, keys: { read(accounts) }, done: done)
     }
 
-    /// Single-step save for the minimal Skydive-style settings page (Vision URL+Key, Voice URL+Key).
+    enum VisionMode: String {
+        case deepSeek = "DeepSeek"
+        case gateway = "OpenAI-Compatible"
+
+        var provider: BrainLaunch.Provider { BrainLaunch.provider(named: rawValue) }
+    }
+
+    /// Vision and ASR have separate keys only when a gateway handles vision.
     func saveSimpleConnection(
         visionURL: String,
         visionModel: String,
         visionKey: String?,
         voiceURL: String,
-        voiceKey: String?
+        voiceKey: String?,
+        voiceProvider: String? = nil,
+        visionMode: VisionMode = .gateway,
+        deepSeekKey: String? = nil
     ) -> Bool {
         let cleanVisionURL = visionURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanModel = visionModel.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanVoiceURL = voiceURL.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if let vk = visionKey?.trimmingCharacters(in: .whitespacesAndNewlines), !vk.isEmpty {
-            guard KeychainStore.save(vk, account: "OPENAI_COMPATIBLE_API_KEY") else { return false }
-            AppState.keyPresence.clear()
-        }
-        if let ak = voiceKey?.trimmingCharacters(in: .whitespacesAndNewlines), !ak.isEmpty {
-            guard KeychainStore.save(ak, account: "VIVIC_VOICE_KEY") else { return false }
+        guard let account = visionMode.provider.keyAccount else { return false }
+        let keys = [(account, visionKey), ("DEEPSEEK_API_KEY", visionMode == .gateway ? deepSeekKey : nil),
+                    ("VIVIC_VOICE_KEY", voiceKey)]
+        for (name, value) in keys {
+            guard let key = value?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { continue }
+            guard saveKey(key, name) else { return false }
             AppState.keyPresence.clear()
         }
 
-        provider = "OpenAI-Compatible"
-        model = cleanModel.isEmpty ? "qwen4-max" : cleanModel
-        openaiCompatibleBaseURL = cleanVisionURL
+        provider = visionMode.rawValue
+        model = visionMode == .gateway && !cleanModel.isEmpty ? cleanModel : visionMode.provider.defaultModel
+        if visionMode == .gateway { openaiCompatibleBaseURL = cleanVisionURL }
         vivicVoiceURL = cleanVoiceURL.isEmpty ? "wss://edsionc.top/duplex/v1/realtime" : cleanVoiceURL
+        if let voiceProvider { liveProvider = LiveProviders.forApp(voiceProvider) }
         driveConsent = true
         mode = .drive
         onboarded = true
@@ -741,6 +723,7 @@ final class AppState: ObservableObject {
 
     /// True when the user still needs to fill in the Vision URL or API Key.
     var needsSimpleSetup: Bool {
+        if provider == "DeepSeek" { return !keyIsSaved("DEEPSEEK_API_KEY") }
         if provider == "OpenAI-Compatible" {
             let urlEmpty = openaiCompatibleBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let keyMissing = !keyIsSaved("OPENAI_COMPATIBLE_API_KEY")
@@ -843,14 +826,14 @@ final class AppState: ObservableObject {
             let queued = self.pendingText
             self.pendingText.removeAll()
             queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
-            // A reconnect keeps local continuous listening or cloud Live active.
+            // Reconnect the same backend. Never fall back from ASR to Vivic Live.
             if self.live {
-                if self.localListenActive {
-                    s.startLive(provider: "local-listen:\(self.localASRModel)")
-                } else if !self.voiceKeptLocal && !self.voiceStaysLocal {
-                    s.startLive(provider: LiveProviders.forApp(self.liveProvider))
-                } else {
+                if self.voiceStaysLocal {
                     self.endLive(notify: false)
+                } else if self.cloudListenActive {
+                    s.startLive(provider: Self.cloudListenProvider)
+                } else {
+                    s.startLive(provider: LiveProviders.forApp(self.liveProvider))
                 }
             }
         }
@@ -863,14 +846,19 @@ final class AppState: ObservableObject {
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
+            let isListen = l.provider == Self.cloudListenProvider || l.provider == "cloud-listen:asr"
+            // Ignore the previous provider's stop acknowledgement during a switch.
+            if self.live, l.provider != nil, isListen != self.cloudListenActive { return }
             let errText = l.error?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let err = errText, !err.isEmpty {
                 self.liveDetail = err
                 if !l.on && self.live { self.endLive(notify: false, keepError: true) }
             } else if l.on {
-                let isLocal = l.provider?.hasPrefix("local-listen") == true
-                self.liveDetail = isLocal ? "本机持续聆听中 · 直接说话，随时打断" : "已连接 · 直接说话，随时打断"
-                if !isLocal { self.localListenActive = false }
+                if self.cloudListenActive {
+                    self.startCloudMic()
+                } else if self.live {
+                    self.liveDetail = "已连接 · 直接说话，随时打断"
+                }
             } else {
                 if self.live { self.endLive(notify: false) } else { self.liveDetail = nil }
             }
@@ -989,22 +977,35 @@ final class AppState: ObservableObject {
 
     // MARK: - Live
 
-    /// Live on: the mic streams continuously to the live model, which watches
-    /// the screen and acts through the same safety gate and modes.
-    /// Start or stop local open-source continuous listening (`sherpa-onnx` + Silero VAD + SenseVoice/Qwen3-ASR).
-    /// Uses plain `MicStreamer` (no VPIO) so macOS does not duck the user's music or videos while silent.
-    func setLocalListen(_ on: Bool) {
-        if on == localListenActive { return }
-        if !on {
-            endLive(notify: true)
+    func setCloudListen(_ on: Bool) {
+        guard on != cloudListenActive else { return }
+        guard on else { endLive(notify: true); return }
+        guard keyIsSaved("DEEPSEEK_API_KEY") else {
+            liveDetail = "请先在「连接设置」填入 DeepSeek API Key（用于云端语音识别）"
+            return
+        }
+        guard !voiceStaysLocal else {
+            liveDetail = "当前连接不允许使用云端语音识别"
             return
         }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
-        if live && !localListenActive { endLive(notify: true) }
-        if listening { stopListening() }
+        if live { endLive(notify: true) }
+        cloudListenActive = true
+        live = true
+        liveDetail = "正在连接 DeepSeek 语音识别…"
+        if let session, status == .connected {
+            session.startLive(provider: Self.cloudListenProvider)
+        } else if status != .connecting {
+            connect()
+        }
+    }
+
+    /// Wait for the brain's live.state acknowledgement before opening the plain
+    /// microphone. Voice processing would duck the user's music.
+    private func startCloudMic() {
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
         mic.onChunk = { [weak self] c in
-            guard let self, self.live, self.localListenActive else { return }
+            guard let self, self.live, self.cloudListenActive else { return }
             self.audioSeq &+= 1
             self.session?.sendAudio(c, seq: self.audioSeq)
         }
@@ -1012,18 +1013,11 @@ final class AppState: ObservableObject {
         do {
             try mic.start()
         } catch {
-            overlay.model.showError("麦克风不可用，请在系统设置中开启权限")
+            liveDetail = "麦克风不可用，请在系统设置中开启权限"
+            endLive(notify: true, keepError: true)
             return
         }
-        localListenActive = true
-        live = true
-        liveDetail = "正在启动本机持续聆听…"
-        let spec = "local-listen:\(localASRModel)"
-        if let session, status == .connected {
-            session.startLive(provider: spec)
-        } else if status != .connecting {
-            connect()
-        }
+        liveDetail = "DeepSeek 持续聆听中 · 随时喊停或改口"
         overlay.model.set(state: .listening)
         overlay.model.setAura(phase: .listening, intensity: 0.55)
     }
@@ -1033,17 +1027,17 @@ final class AppState: ObservableObject {
         if !on { wantsLive = false; endLive(notify: true); return }
         // Live streams the mic to its model: refused while the voice stays on
         // this Mac (the brain refuses it too), before asking for any consent.
-        if voiceKeptLocal || voiceStaysLocal {
+        if voiceStaysLocal {
             wantsLive = false
             overlay.model.showError("Voice stays on this Mac: Live is off")
             return
         }
-        // Never tear down a working local listener for an unconfigured Vivic Live connection.
+        // Never tear down a working DeepSeek listener for an unconfigured Vivic Live connection.
         let liveSpec = LiveProviders.forApp(liveProvider)
         let vendor = liveSpec.split(separator: ":").first?.lowercased() ?? ""
         if ["vivic", "vivic-live", "duplex-live"].contains(vendor), !keyIsSaved("VIVIC_VOICE_KEY") {
             let host = URL(string: vivicVoiceURL)?.host ?? ""
-            if localListenActive || host.isEmpty || !Disclosure.isLoopback(host: host) {
+            if cloudListenActive || host.isEmpty || !Disclosure.isLoopback(host: host) {
                 liveDetail = "请先在「连接设置」填入 Vivic Live 语音密钥"
                 return
             }
@@ -1056,11 +1050,9 @@ final class AppState: ObservableObject {
             showDisclosure()
             return
         }
-        if localListenActive { endLive(notify: true) }
-        if listening { stopListening() }
-        // Prefer unified DuplexAudioEngine (single AVAudioEngine with VPIO AEC)
-        // whenever a session exists, falling back cleanly to MicStreamer.
-        if let activeSession = session {
+        if cloudListenActive { endLive(notify: true) }
+        // Dive needs only the microphone. Do not start its speaker or duck other audio.
+        if liveSpec != LiveProviders.vivicDive, let activeSession = session {
             let engine = activeSession.duplexAudio
             engine.deviceID = chosenMicrophone
             engine.onMicLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
@@ -1094,12 +1086,12 @@ final class AppState: ObservableObject {
     }
 
     func endLive(notify: Bool, keepError: Bool = false) {
-        guard live || localListenActive else { return }
+        guard live || cloudListenActive else { return }
         live = false
-        localListenActive = false
+        cloudListenActive = false
         if !keepError { liveDetail = nil }
         mic.stop()
-        session?.duplexAudio.stopMic()
+        session?.duplexAudio.stop()  // release voice processing before switching to the plain mic
         if notify { session?.stopLive() }
         overlay.model.setMicLevel(0)
         overlay.model.set(state: .idle)
@@ -1292,57 +1284,16 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// True when the user is in Single-Key mode (no cloud OpenAI STT key and no local Whisper server).
-    private var wantsLocalContinuousListen: Bool {
-        !voiceLocal && speechModel.isEmpty && !keyIsSaved("OPENAI_API_KEY")
-    }
-
-    /// Starts local open-source continuous listening in Single-Key mode (toggles off when tapped again),
-    /// or falls back to push-to-talk brain-side STT when explicitly configured.
     func startListening() {
-        session?.stopSpeaking()  // the talk shortcut silences Freefall at once
-        if wantsLocalContinuousListen && !cloudLiveActive {
-            setLocalListen(!localListenActive)
-            return
-        }
-        guard !listening, !live else { return }
-        guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
-        if session == nil || status != .connected { connect() }
-        session?.resumeInput()
-        mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
-        mic.onChunk = { [weak self] c in
-            guard let self else { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
-        }
-        mic.deviceID = chosenMicrophone
-        do {
-            try mic.start()
-            listening = true
-            overlay.model.set(state: .listening)
-        } catch {
-            overlay.model.showError("Microphone unavailable")
-        }
+        session?.stopSpeaking()
+        setCloudListen(!cloudListenActive)
     }
 
-    /// Hotkey key-up handler: in Single-Key continuous listening mode, key-down toggles listening on/off,
-    /// so releasing the key must NOT immediately turn it back off.
-    func handleTalkKeyUp() {
-        if localListenActive { return }
-        if wantsLocalContinuousListen && !cloudLiveActive { return }
-        stopListening()
-    }
+    /// Key-down toggles continuous listening. Key-up never ends a recording.
+    func handleTalkKeyUp() {}
 
     func stopListening() {
-        if localListenActive {
-            setLocalListen(false)
-            return
-        }
-        guard listening, !live else { return }
-        mic.stop()
-        listening = false
-        session?.endAudio()
-        overlay.model.set(state: .thinking)
+        setCloudListen(false)
     }
 
     // MARK: - Companion: microphone, answer, memory

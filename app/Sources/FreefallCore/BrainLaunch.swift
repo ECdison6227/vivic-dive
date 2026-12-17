@@ -65,19 +65,17 @@ public enum BrainLaunch {
     /// Every Keychain account the app can store (Settings > Models > API keys).
     public static var keyAccounts: [String] { ["VIVIC_VOICE_KEY"] + providers.compactMap(\.keyAccount) }
 
-    /// The accounts handed to the brain the app starts: the selected
-    /// provider's key, the Live model's key, and the OpenAI key, which the
-    /// brain uses for push-to-talk speech-to-text and the safety checker (it
-    /// falls back to an offline checker without one). Other saved keys stay
-    /// in the Keychain.
+    /// The selected visual and Live accounts, OpenAI for safety checks and
+    /// DeepSeek for continuous listening, even with a custom visual gateway.
     public static func brainKeyAccounts(provider name: String, liveProvider: String) -> [String] {
         let liveVendor = liveProvider.split(separator: ":").first.map { $0.lowercased() } ?? ""
         let liveKey = ["vivic": "VIVIC_VOICE_KEY", "vivic-live": "VIVIC_VOICE_KEY", "duplex-live": "VIVIC_VOICE_KEY",
+                       "deepseek-listen": "DEEPSEEK_API_KEY", "cloud-listen": "DEEPSEEK_API_KEY",
                        "gemini-live": "GEMINI_API_KEY", "gemini": "GEMINI_API_KEY",
                        "openai-realtime": "OPENAI_API_KEY", "realtime": "OPENAI_API_KEY",
                        "openai": "OPENAI_API_KEY"][liveVendor]
         var out: [String] = []
-        for a in [provider(named: name).keyAccount, liveKey, "OPENAI_API_KEY"].compactMap({ $0 }) where !out.contains(a) {
+        for a in [provider(named: name).keyAccount, liveKey, "OPENAI_API_KEY", "DEEPSEEK_API_KEY"].compactMap({ $0 }) where !out.contains(a) {
             out.append(a)
         }
         return out

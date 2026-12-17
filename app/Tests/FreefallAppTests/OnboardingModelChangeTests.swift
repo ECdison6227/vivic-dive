@@ -90,6 +90,23 @@ import Testing
     #expect(!on.liveVoice)
 }
 
+@MainActor
+@Test func vivicDiveKeepsTextOnlySelectionEvenWithSpokenRepliesEnabled() {
+    let suite = "ai.freefall.app.vivic-dive-tests"
+    let store = UserDefaults(suiteName: suite)!
+    store.removePersistentDomain(forName: suite)
+    defer { store.removePersistentDomain(forName: suite) }
+    let state = AppState(store: store)
+    state.voiceOn = true
+    state.liveProvider = LiveProviders.vivicDive
+    #expect(!state.liveVoice)
+    let restored = AppState(store: state.defaults)
+    #expect(restored.liveProvider == "vivic:vivic-live-dive")
+    #expect(!restored.liveVoice)
+    restored.liveProvider = LiveProviders.vivicDefault
+    #expect(restored.liveVoice)
+}
+
 /// Tests run in parallel: each passes its own store, and the global
 /// `AppState.store` is neither read nor written by that state.
 @MainActor
@@ -110,4 +127,52 @@ import Testing
 @Test func demoLineDoesNotPromiseNothingLeavesTheMac() {
     #expect(OnboardingView.demoLine.hasPrefix("Demo runs on this Mac and never acts."))
     #expect(!OnboardingView.demoLine.contains("Nothing leaves"))
+}
+
+@MainActor
+@Test func singleDeepSeekKeySavesAndReopensWithDriveAndTextOnlyLive() {
+    let state = onboardingState()
+    var writes: [String] = []
+    state.keyIsSaved = { writes.contains($0) }
+    state.saveKey = { value, account in
+        #expect(value == "shared")
+        writes.append(account)
+        return true
+    }
+    state.ensureBrain = { _, _ in }
+    state.driveConsent = false
+    state.mode = .background
+    let ok = state.saveSimpleConnection(visionURL: "", visionModel: "qwen4-max", visionKey: " shared ",
+                                        voiceURL: "", voiceKey: nil, voiceProvider: LiveProviders.vivicDive,
+                                        visionMode: .deepSeek)
+    #expect(ok && writes == ["DEEPSEEK_API_KEY"])
+    #expect(state.provider == "DeepSeek" && state.providerSpec == "deepseek:deepseek-flash")
+    #expect(state.driveConsent && state.mode == .drive && state.disclosureAccepted)
+    #expect(!state.needsSimpleSetup && state.onboarded)
+    #expect(!state.liveVoice && state.liveProvider == LiveProviders.vivicDive)
+    let restored = AppState(store: state.defaults)
+    restored.keyIsSaved = state.keyIsSaved
+    #expect(restored.providerSpec == "deepseek:deepseek-flash" && !restored.needsSimpleSetup)
+    #expect(restored.brainArguments == ["--stt", "deepseek:asr"])
+}
+
+@MainActor
+@Test func gatewayAndDeepSeekKeysReachTheBrainIndependently() {
+    let state = onboardingState()
+    var stored: [String: String] = [:]
+    state.keyIsSaved = { stored[$0] != nil }
+    state.saveKey = { stored[$1] = $0; return true }
+    state.brainKeys = { accounts in stored.filter { accounts.contains($0.key) } }
+    state.ensureBrain = { _, _ in }
+    let ok = state.saveSimpleConnection(visionURL: " https://vision.example.org/v1 ", visionModel: "", visionKey: "vision",
+                                        voiceURL: "", voiceKey: nil, visionMode: .gateway, deepSeekKey: "listen")
+    #expect(ok && state.provider == "OpenAI-Compatible" && state.model == "qwen4-max")
+    #expect(state.openaiCompatibleBaseURL == "https://vision.example.org/v1")
+    let env = BrainLaunch.childEnvironment(base: [:], keys: state.brainKeys(state.keyAccountsForBrain))
+    #expect(env["OPENAI_COMPATIBLE_API_KEY"] == "vision")
+    #expect(env["DEEPSEEK_API_KEY"] == "listen")
+    #expect(state.disclosureAccepted && state.shownRecipients.contains("DeepSeek"))
+    #expect(!state.needsSimpleSetup)
+    stored["DEEPSEEK_API_KEY"] = nil
+    #expect(!state.needsSimpleSetup)  // text remains available
 }

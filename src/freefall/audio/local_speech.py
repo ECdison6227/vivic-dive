@@ -6,10 +6,8 @@ A model is fetched once with `freefall speech-model install <spec>`, pinned to
 one revision and checked against the hashes below. After that nothing leaves
 the machine to transcribe.
 
-Needs the `local-stt` extra (onnx-asr, onnxruntime, numpy). Freefall.dmg's
-brain ships with it (hashed in scripts/brain-lock.txt) and install.sh adds it
-on Python 3.12 or 3.13. Nothing installs Python packages at runtime: only
-the model files are downloaded, each checked against its SHA-256.
+The optional upstream CLI extra `local-stt` requires Python 3.12 or 3.13.
+The Vivic Dive app and installer do not include it.
 """
 
 from __future__ import annotations
@@ -35,15 +33,11 @@ CHUNK = 1 << 20
 
 
 UNSUPPORTED = (
-    "On-device speech needs Python 3.12 or 3.13; Freefall runs on "
-    f"{sys.version_info[0]}.{sys.version_info[1]} here. Install Python 3.13, delete the .venv folder in the Freefall folder, then run: make app"
+    f"On-device speech needs Python 3.12 or 3.13; Freefall runs on {sys.version_info[0]}.{sys.version_info[1]} here."
 )
 
 
-NO_RUNTIME = (
-    "On-device speech is not part of this brain (the local-stt extra). Freefall.dmg includes it; "
-    "for a source install with Python 3.12 or 3.13, run in the Freefall folder: make app"
-)
+NO_RUNTIME = "On-device speech is not part of this brain (the local-stt extra). Both make app and the Vivic Dive DMG use cloud speech recognition."
 
 
 class LocalSpeechError(RuntimeError):

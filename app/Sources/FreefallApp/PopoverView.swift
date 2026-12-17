@@ -122,10 +122,10 @@ struct PopoverView: View {
     private var setupCard: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("填入 1 组视觉模型地址与密钥即可开始")
+                Text("填一把 DeepSeek 密钥即可看屏和听写")
                     .font(T.label)
                     .foregroundStyle(P.ink)
-                Text("内置本机开源持续监听，无需第二把密钥")
+                Text("也可用千问看屏，单独设置语音密钥")
                     .font(T.caption)
                     .foregroundStyle(P.ink2)
             }
@@ -166,7 +166,7 @@ struct PopoverView: View {
     // MARK: - Input & Live Voice
 
     private var askField: some View {
-        let micOn = state.listening || state.localListenActive
+        let micOn = state.cloudListenActive
         return HStack(spacing: 8) {
             Button { micOn ? state.stopListening() : state.startListening() } label: {
                 ZStack {
@@ -179,8 +179,8 @@ struct PopoverView: View {
                 .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(micOn ? "关闭持续监听" : "开启本机持续监听")
-            .help("点一下开启本机开源持续监听（干活时也一直听，随时喊停或改口；再点关闭）")
+            .accessibilityLabel(micOn ? "关闭持续监听" : "开启 DeepSeek 持续监听")
+            .help("DeepSeek 云端识别语音，静音不上传。再点一次关闭。")
 
             TextField(micOn ? (state.liveDetail ?? "正在持续聆听… 随时说话或喊停") : "点左侧麦克风持续聆听，或直接输入任务…", text: $state.draft)
                 .textFieldStyle(.plain)
@@ -215,9 +215,7 @@ struct PopoverView: View {
                 Text("云端语音通话（可选 · Vivic Live）")
                     .font(T.label)
                     .foregroundStyle(P.ink)
-                Text(state.cloudLiveActive
-                     ? (state.liveDetail ?? "已连接 · 随时打断，连按两下 Esc 急停")
-                     : (state.localListenActive ? "当前为本机持续监听；需 AI 开口对话时再切到云端" : (state.liveDetail ?? "默认走本机开源持续监听；需 AI 开口对话时再开")))
+                Text(state.liveDetail ?? "麦克风使用 DeepSeek 持续监听，可另开语音通话")
                     .font(T.caption)
                     .foregroundStyle(hasLiveErr ? P.cutaway : P.ink2)
                     .lineLimit(2)

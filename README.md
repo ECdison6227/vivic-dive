@@ -11,20 +11,13 @@
   <a href="https://github.com/ECdison6227/vivic-live"><img src="https://img.shields.io/badge/Optional%20Voice-Vivic%20Live-4FB6F4" alt="Optional Vivic Live"></a>
 </p>
 
-### 核心特性（v0.7.2）
+### 核心特性（v0.8.0）
 
-- **单 Key 极简上手，开箱即用**：只需填写 **1 组** 视觉模型接口地址与 API Key（支持兼容 OpenAI 格式的旗舰视觉模型，如 `qwen4-max`、`DeepSeek-V4.1-Flash` 或百炼模型；注：密集连续点击场景下优先选高准确度旗舰模型，`qwen3-vl-plus` 关思考后在密集按钮上不建议作为主力），无需第二把语音密钥；自动为国产推理模型关闭默认思考链，连续无变化时才自动单轮开启深度推理兜底。
+- **看屏和语音分开设置**。选 DeepSeek，一把密钥就能用 `deepseek-flash` 看屏操作和 DeepSeek ASR 听写。也可选自定义网关，用千问等视觉模型看屏，再单独填 DeepSeek 密钥。只打字时，网关模式无需语音密钥。
 - **中文打开指令与快捷键**：单独说「打开微信」可直接启动应用。「打开微信找小王」「打开蓝牙」等指令会整句交给视觉模型判断。保留微信（`Cmd+F` 搜人先核对再进聊天）、飞书/Slack（`Cmd+K` 快速切换）与系统设置（`Cmd+F` + `Cmd+A`）的 macOS 快捷键批处理。
-- **本机开源持续监听 + 安静直通（Skydive 体验）**：基于 `sherpa-onnx`（Apache-2.0）+ `Silero VAD`（MIT）+ `SenseVoice-Small` / `Qwen3-ASR-0.6B`（Apache-2.0），干活时麦克风保持持续监听、不压低系统音乐音量（音频全程留在本机，首次使用自动从国内镜像按单文件下载并校验 SHA-256；≥14 GB 内存默认高精度 `Qwen3-ASR-0.6B`，8 GB 默认轻快 `SenseVoice-Small`）。空闲状态下无需喊唤醒词，过滤掉「嗯 / 啊 / 哈哈」等语气词后 0 额外延迟直通执行；仅在任务执行中途插话时调用纯文本路由判断改口或取消，并在说话与判断期间暂缓点击（带累计上限防卡死），支持分级中文急停词（流式中途仅对「停下 / 别动 / 停停停」等无歧义急停词即时拦截，「暂停 / 停一下」等整句说完判断）与实体 `Esc × 2` 双重急停。如需 AI 开口连续语音对话，可在设置中展开选配 [Vivic Live](https://github.com/ECdison6227/vivic-live)。
+- **持续监听，静音不上传**。点一下麦克风就能直接说话，再点一次关闭，不压低音乐音量。电脑只判断声音强弱，检测到的语音片段会发给 DeepSeek 转写，无需下载模型。空闲时自动略过语气词、孤立停词和常见闲聊。任务执行中说话会暂缓点击，前两秒每隔约 0.7 秒检查一次「停下」「别动」等急停词。连按两次 Esc 也能立即停止。
 - **极简顶部云朵 + 真光标可见滑行**：去掉底部字幕条，仅在菜单栏区域保留顶部 Vivic 云朵（有刘海机型自动贴在刘海右侧）及其下方 2.5 秒自动收起的单行轻提示（鼠标穿透）；任务进行中悬停云朵显示停止图标、点击即停止，空闲点击打开输入框。前台操控模式下，点击及辅助功能 `#N` 按钮均先沿最小急动度微弧平滑滑行系统真光标（短距 0.12 秒起、中长距最慢 0.40 秒，配合 60 Hz 渐细拖尾与双描边点击波纹，用户触碰鼠标瞬间在点击前原子让权），打开应用与快捷键保持直接执行。
-- **macOS 旗舰打磨 + Windows 协议兼容（实验预览）**：旗舰体验面向 macOS 14+（Apple Silicon 独立 `.dmg` 安装包内置 Python 运行环境与 `sherpa-onnx`）；Windows 端保留协议与无头客户端兼容及 CI 测试（未做实机桌面 UI 验收，标记为实验预览）。
-
-### 开源语音模型与组件署名
-
-- **sherpa-onnx**（k2-fsa）：Apache-2.0 License
-- **Silero VAD**（snakers4 / onnx-community）：MIT License
-- **Qwen3-ASR-0.6B**（Alibaba Qwen）：Apache-2.0 License
-- **SenseVoice-Small**（FunAudioLLM / FunASR）：FunASR MODEL_LICENSE（商业使用允许并保留本署名）
+- **macOS 旗舰打磨 + Windows 协议兼容（实验预览）**：旗舰体验面向 macOS 14+（Apple Silicon 独立 `.dmg` 安装包内置 Python 运行环境）；Windows 端保留协议与无头客户端兼容及 CI 测试（未做实机桌面 UI 验收，标记为实验预览）。
 
 ### 快速上手（Vivic Dive）
 
@@ -38,15 +31,22 @@ make app                        # 自动安装 .venv 大脑依赖并构建 app/b
 open app/build/VivicDive.app    # 点击菜单栏图标：点一下麦克风说话，或直接打字回车；连按两下 Esc 急停
 ```
 
-应用启动后在连接设置里填入视觉模型的接口地址、模型名和 API Key（保存在系统登录钥匙串）即可立即使用；如需全双工连续语音通话，可在设置底部展开「可选：全双工语音通话（Vivic Live）」填入语音地址与密钥。
+打开「连接设置」，按需要选一种方式，密钥保存在系统登录钥匙串。
+
+1. **DeepSeek 单 Key 全包**。只填 DeepSeek API Key。视觉模型预设为 `deepseek-flash`，自动使用千分制坐标并关闭思考。语音识别复用这把密钥。
+2. **自定义网关**。填兼容 OpenAI 的接口地址、视觉模型名（默认 `qwen4-max`）和视觉 API Key。需要语音时，再在「语音识别」填 DeepSeek API Key。
+
+点击「保存并连接」后会开启前台操控（Drive）。点击麦克风或按一次说话快捷键开启持续监听，松开快捷键仍继续听。检测到的背景人声也可能上传并产生费用。想用 [Vivic Live](https://github.com/ECdison6227/vivic-live) 时展开可选通话设置，填语音地址和密钥，选 `vivic-live-dive` 仅文字回复或 `duplex-live-1` 语音播报。
 
 **环境变量配置**（终端/开发模式，详见 `.env.example`）：
 
 ```bash
-export OPENAI_COMPATIBLE_BASE_URL="https://your-gateway.example.com/v1"
-export OPENAI_COMPATIBLE_API_KEY="your-gateway-key"     # 推荐填支持视觉与关思考的旗舰模型（如 qwen4-max）
-# 或阿里云百炼密钥（注：qwen3-vl-plus 关思考后密集点击易偏位，不推荐作为主力）：
-export DASHSCOPE_API_KEY="your-dashscope-key"
+export DEEPSEEK_API_KEY="your-deepseek-key"  # 持续监听与 DeepSeek 视觉共用
+export FREEFALL_PROVIDER="deepseek:deepseek-flash"
+# 如用千问看屏，改用以下视觉配置，语音仍使用上面的 DeepSeek 密钥
+# export FREEFALL_PROVIDER="openai-compatible:qwen4-max"
+# export OPENAI_COMPATIBLE_BASE_URL="https://your-gateway.example.com/v1"
+# export OPENAI_COMPATIBLE_API_KEY="your-gateway-key"
 # 可选：启用 Vivic Live 全双工语音通话时填写
 export VIVIC_VOICE_KEY="your-vivic-live-key"
 ```
@@ -64,7 +64,7 @@ $env:DASHSCOPE_API_KEY = "your-dashscope-key"
 
 Vivic Dive is built on [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall) (MIT) and stays compatible with its `freefall` / `vivicdive` CLI, safety gate, six-clock telemetry, MCP server, and protocol foundation.
 
-The app starts its own brain. Onboarding asks for three permissions, lets you pick a model and paste its key (saved in your login Keychain), tells you plainly what it will send and to whom (see [What leaves your computer](#what-leaves-your-computer)), then runs a **dry run**: it plans steps on your real screen and shows where it would act, and clicks nothing. No key yet? Pick **Demo**, a scripted model that needs no key and no network.
+The app starts its own brain. Save & Connect enables Drive. Choose DeepSeek for vision and transcription with one key, or enter a custom visual gateway and optionally add DeepSeek for speech. See [What leaves your computer](#what-leaves-your-computer).
 
 To try the same demo from the command line, run `freefall run --provider fake:demo --decider local --text hi`. If the demo's usual click falls outside the screenshot, it uses the center instead.
 
@@ -110,12 +110,12 @@ flowchart LR
   </picture>
 </p>
 
-- **Native macOS app.** A menu-bar app with local open-source continuous listening (`sherpa-onnx` + Silero VAD + SenseVoice/Qwen3-ASR) in single-key mode, a single top-menu-bar Vivic cloud presence (no bottom caption bar), visible smooth real-cursor glide with trail and click ripples in Drive mode, and four input modes: Dry-run, Background, Drive, and Guide (explains, points and draws, never acts). See [The macOS app](#the-macos-app).
+- **Native macOS app.** Use DeepSeek continuous listening with either visual provider. The menu bar shows activity and Drive mode moves the real pointer with a trail and click ripples. See [The macOS app](#the-macos-app).
 - **Spoken replies, off by default.** Answers are written on screen. Turn on Speak replies (Settings > Voice) and every reply is spoken as it arrives, on your Mac with no key and no network. An OpenAI voice is optional. The talk shortcut (⌃Space by default) or Esc stops it at once.
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. Or your ChatGPT plan, with no API key, through the Codex CLI you already signed in with. No vendor SDKs; every adapter is a thin HTTP client.
 - **Continuous screen.** ScreenCaptureKit capture that only sends changed frames, downscaled and timestamped. Retina and multi-display aware. Hide any app from capture with `--exclude-app <bundle id>`.
 - **Voice in.** Live microphone or a WAV file. Partial transcripts are checked while you speak, and the agent starts as soon as the request is complete.
-- **Voice that stays on your Mac.** `--stt whisper-local` (Settings > Voice > "Voice stays on this Mac") turns speech into text on a local Whisper server on 127.0.0.1; other hosts, redirects and proxies are refused. See [Voice that stays on your Mac](#voice-that-stays-on-your-mac).
+- **Continuous listening.** The app requests `deepseek-listen:asr` (alias `cloud-listen:asr`). Only detected speech segments and mid-task stop checks go to DeepSeek.
 - **Speak your language.** `--stt-language es` (or fr, de, pt-BR, ar, hi, zh, ja, ko, ru ...) goes to speech-to-text and tells the planner how to read you; commands stay English.
 - **Instant commands, no model.** "Scroll down", "next tab", "zoom in", "press cmd+t", "click", "type hello", "open Safari", and "again" or "a little more" after a scroll run in about a millisecond with no model call and no key, through the same safety gate and mode as everything else. Anything else goes to the model. See [Command grammar](#command-grammar).
 - **Commands run as they stream.** The planner writes one command per line (`click`, `type`, `press`, `drag`, `scroll`, ...) and each line runs the moment it is complete.
@@ -169,7 +169,9 @@ freefall replay runs/                                                  # timing 
 
 ### Voice that stays on your Mac
 
-`--stt whisper-local` (in the app: Settings > Voice > "Voice stays on this Mac") turns speech into text on a Whisper server on this Mac. Freefall sends the audio only to a literal loopback address (127.0.0.1 or ::1), never follows a redirect, ignores proxy settings for this call and sends no key. Live mode is refused while it is on, because Live streams the microphone to its model. The text of your request still goes to the model you picked. No model is bundled; install the server once (tested with whisper.cpp v1.9.5, commit `d1be6fde11ac6e0407606b4e42fe72d34add8037`):
+This section covers the upstream command line only. Vivic Dive uses cloud transcription.
+
+`--stt whisper-local` turns speech into text on a Whisper server on this Mac. Freefall sends the audio only to a literal loopback address (127.0.0.1 or ::1), never follows a redirect, ignores proxy settings for this call and sends no key. Live mode is refused while it is on, because Live streams the microphone to its model. The text of your request still goes to the model you picked. No model is bundled; install the server once (tested with whisper.cpp v1.9.5, commit `d1be6fde11ac6e0407606b4e42fe72d34add8037`):
 
 ```bash
 git clone --depth 1 --branch v1.9.5 https://github.com/ggml-org/whisper.cpp
@@ -234,17 +236,9 @@ To run the brain yourself (another port, a remote machine, your own keys from th
 freefall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
 ```
 
-**Talk: press ⌃Space once** (Control and Space) from any app to start continuous local listening, and press again to turn it off (when an external cloud speech-to-text provider is configured, hold while speaking and release when done). The default is ⌃⇧Space (Control+Shift+Space) on a Mac with more than one keyboard layout, because macOS switches the input source on ⌃Space there. Or type in the popover. The shortcut is shown on the last onboarding screen, under the popover's ask field and in Settings > Shortcuts. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
+**Talk** with ⌃Space (Control and Space) from any app. Press once to start continuous listening and again to stop. The default is ⌃⇧Space with multiple keyboard layouts. You can also type in the popover.
 
-If short push-to-talk clips are transcribed in the wrong language, add an ISO 639-1 language code (such as `fr` for French or `zh` for Chinese) at the top level of the brain's `~/.config/freefall/config.toml`:
-
-```toml
-stt_language = "fr"
-```
-
-Restart the brain for the change to take effect (quit and reopen the app if it starts the brain for you). For a brain you start yourself, you can also set `FREEFALL_STT_LANGUAGE=fr`. The code goes to speech-to-text (OpenAI, Groq, a compatible server, whisper-local or Gemini) and tells the planner how to read you; Live mode detects the language itself. Leave it unset or empty to keep automatic language detection.
-
-The on-device Canary model uses this setting for English (`en`), French (`fr`), German (`de`) and Spanish (`es`). With `auto` or another language, Canary keeps its usual language preference. On-device Parakeet and Whisper still detect the language themselves.
+DeepSeek detects the spoken language automatically.
 
 **Permissions.** Onboarding walks you through each one and opens the right System Settings page.
 
@@ -252,7 +246,7 @@ The on-device Canary model uses this setting for English (`en`), French (`fr`), 
 |---|---|
 | Screen Recording | frames for the model |
 | Accessibility | pressing buttons, focusing fields and inserting text; posting input; noticing when you touch the mouse or keyboard |
-| Microphone | local open-source continuous listening (`sherpa-onnx` + Silero VAD + SenseVoice-Small / Qwen3-ASR-0.6B, audio stays on Mac; orange indicator shown while active), push-to-talk shortcut, or optional Live mode |
+| Microphone | Continuous listening sends detected speech to DeepSeek. Optional Vivic Live streams audio. The orange microphone indicator is visible while recording. |
 | Input Monitoring | only if macOS refuses the listen-only input tap without it |
 
 If screen capture cannot start, the overlay says why. Check Screen Recording for Freefall under System Settings > Privacy & Security; after granting it, quit and reopen Freefall, since macOS applies the permission only to a new launch. In Private mode, select an app and keep its window visible on the current desktop, then reconnect. Private mode never falls back to sharing your whole display.
@@ -267,7 +261,7 @@ If screen capture cannot start, the overlay says why. Check Screen Recording for
 |---|---|---|---|
 | Dry-run | Plans the input and shows the companion at the target. Posts nothing. | untouched | the current command stops |
 | Background (app default) | Acts in the app it is working on through Accessibility (press, focus, insert text), else sends input to that app only. Another app can stay in front. | never moves | nothing: keep working in other apps |
-| Drive | Uses the real mouse and keyboard, like a person. Needs "Allow Drive mode" in Settings. | moves | you take over: the command stops and held keys and buttons are released |
+| Drive | Uses the real mouse and keyboard, like a person. Enabled by Save & Connect. | moves | you take over: the command stops and held keys and buttons are released |
 | Guide | Answers "how do I...?" out loud, then flies the companion to the right spot with a label and can circle, highlight or draw an arrow. Never clicks or types: the app refuses every acting command in this mode. | never moves | nothing: you are meant to follow along |
 
 In Drive and Dry-run, moving the mouse or typing can interrupt a request while the model is still planning. Use the confirmation prompt normally when Freefall asks for approval.
@@ -361,18 +355,7 @@ With `run --voice`, Freefall keeps listening if speech-to-text fails or the deci
 
 With `run --voice-file`, the decision model checks whether you were addressing Freefall. If the model gives no answer, Freefall skips that utterance and keeps listening. When the file ends without an accepted request, the command exits with code 3 if transcription or a decision failed, or code 1 for silence or background speech alone.
 
-Speech-to-text (`--stt`) for push to talk: `openai:gpt-4o-mini-transcribe` by default, `deepseek:asr`, `gemini:<model>`, or on this computer, with no key (table below). `freefall serve` and the app use `deepseek:asr` by themselves when DeepSeek is the model and no OpenAI key is set.
-
-| Model | Download | Notes |
-|---|---|---|
-| `parakeet:v3` | 670 MB | recommended, 25 European languages |
-| `canary:180m-flash` | 580 MB | English, French, German or Spanish, selected with `stt_language` or your system preference |
-| `whisper:small` | 250 MB | 99 languages, weaker on single words |
-| `whisper:turbo` | 1.1 GB | 99 languages, slow on Intel Macs |
-
-In the app, download and pick one in Settings > Voice. From the command line: `freefall speech-model install parakeet:v3`, then `freefall serve --stt parakeet:v3`. The speech engine (ONNX Runtime, about 121 MB) comes with Freefall.dmg; a source install adds it when its Python is 3.12 or 3.13 (`make app`, or `pip install -e '.[local-stt]'`). Nothing installs Python packages later: Settings > Voice only downloads the model. While a model here is in use, your voice stays on this Mac and Live mode stays off. Files come from Hugging Face, pinned to a revision and checked by SHA-256; a copy already downloaded by Handy is reused. After that, transcription is offline. Parakeet and Canary are by NVIDIA (CC BY 4.0), Whisper by OpenAI; the ONNX files are by istupakov and onnx-community.
-
-To remove a downloaded model, run `freefall speech-model remove <model>`, for example `freefall speech-model remove parakeet:v3`. If Windows says a file is in use, close the program using the model and retry. The command prints `missing` once the model folder is gone.
+Vivic Dive uses DeepSeek ASR for continuous listening regardless of the visual provider. The upstream CLI has separate `--stt` options for push to talk. The optional upstream `local-stt` dependencies are excluded from both the DMG and the source installer.
 
 Keys are read from environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, ...) at call time and never written to disk. Use another variable name with `--key-env anthropic=MY_CLAUDE_KEY`. See `.env.example`.
 
@@ -443,23 +426,21 @@ While Freefall runs, it streams your screen to the model you pick, like other sc
 | What | Whole screen (default) | Private mode (one app) |
 |---|---|---|
 | Screen frames | Every window on the display you use | That app's windows only, the rest black |
-| Voice | Raw audio stays on Mac when using Single-Key mode (`sherpa-onnx` local continuous listening); ambiguous utterances are sent as short text (no audio, no screenshot) to your configured model to judge whether you addressed Vivic Dive, and ignored utterances are discarded without logging. Raw audio leaves your Mac only when cloud STT or optional Live mode is turned on | Same |
+| Voice | Continuous listening sends detected audio to DeepSeek, including a short lead-in. Background speech may also trigger uploads. During tasks, short prefixes are sent to check for stop commands. | Same |
 | Accessibility text | The app being acted on; never password fields | That app only; never password fields |
 
 | Who gets it | What | How often |
 |---|---|---|
 | Your visual planner model (DashScope / Alibaba Cloud, OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
 | Live voice model (Vivic Live by default when Live is turned on; or Google Gemini Live / OpenAI Realtime) | With **Vivic Live** (hosted or self-hosted via `VIVIC_VOICE_URL`): microphone audio, compact text status (frontmost app, queue titles, staged file titles), tool call outputs, and staged text items when `hub read` is called (no raw screen pixels). With **Gemini Live / OpenAI Realtime**: voice and screen frames (~1 fps while talking). | While Live is on |
-| DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
-| OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
-
-A local model keeps it all on your Mac. Settings > Privacy switches between the whole screen and Private mode.
+| DeepSeek ASR | Detected speech, including brief surrounding audio. No screen frames for transcription. | Each utterance and up to two early stop checks per utterance during tasks |
+| OpenAI, if its key is saved | The action and frame for the safety check | Per click or typed text |
 
 ## Safety
 
 Freefall acts for you and stays out of your way, and you can always stop it:
 
-- **Background by default in the app.** It acts in your apps while your pointer stays put. Dry-run (plans, posts nothing) and Drive (real mouse and keyboard, its own opt-in in Settings) are one click away. The command line stays dry-run unless you pass `--live` and confirm.
+- **Drive in the app.** Save & Connect enables real mouse and keyboard control. The command line stays in dry-run unless you pass `--live` and confirm.
 - **Asks only before what you cannot undo.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first. Everything else runs without a prompt. Settings > Safety turns confirmations off entirely.
 - **Esc twice stops everything.** Press it twice within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
 - **Your input wins.** In the CLI and in the app's Drive and Dry-run modes, moving the mouse or typing stops the agent. In Background mode you keep working in other apps while it acts, and Esc twice still stops it. With a gamepad, head pointer or other assistive pointer, set Settings > Safety > Pointer tolerance to Assistive: pointer drift no longer counts as taking over, while a deliberate move, a click or a key still does.
@@ -471,13 +452,13 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 ## FAQ
 
-**Do I need an API key?** Not to try it: the Demo model is scripted and runs offline, and a local model through Ollama needs no key. For real work, one OpenRouter key gives you most models; OpenAI, Anthropic and Gemini keys work directly.
+**Do I need an API key?** One DeepSeek key covers vision and speech. With a custom visual gateway, use a separate DeepSeek key for speech or type instead.
 
-**Where do my keys go?** The app keeps them in your login Keychain and passes the ones the brain needs (your model's key, the Live model's key, and OpenAI's for voice) to the brain it starts, as environment variables of that one process. A brain you start yourself, and the command line, read your environment instead. Keys are never written to files or logs, and provider errors that echo a key back are scrubbed before they are shown or logged.
+**Where do my keys go?** The app keeps them in your login Keychain and passes the ones the brain needs (the selected visual and Live keys, DeepSeek for transcription, and OpenAI for safety checks) to the brain it starts, as environment variables of that one process. A brain you start yourself, and the command line, read your environment instead. Keys are never written to files or logs, and provider errors that echo a key back are scrubbed before they are shown or logged.
 
-**What leaves my Mac?** Your whole screen while Vivic Dive runs (or one app's windows in Private mode) and the text of the app you are using. In Single-Key mode, raw voice audio stays on your Mac and is transcribed locally with `sherpa-onnx`; only utterances that pass local filtering and are still ambiguous are sent as short text (no audio, no screenshot) to your configured model to judge whether you were addressing Vivic Dive, and ignored utterances are discarded without logging. Raw voice audio leaves your Mac only when a cloud STT or optional Live mode is enabled. See [What leaves your computer](#what-leaves-your-computer). There is no telemetry. Pick a local model if nothing should leave the machine.
+**What leaves my Mac?** The visual provider receives screen frames and app text. DeepSeek receives detected speech during continuous listening, including background voices loud enough to trigger detection. Silent periods alone cause no transcription requests. Optional Vivic Live streams microphone audio while enabled. See [What leaves your computer](#what-leaves-your-computer).
 
-**Will it take over my mouse?** Only in Drive mode, which you have to allow in Settings. Dry-run posts nothing, and Background acts in your apps while your pointer stays put. Esc twice stops everything in every mode.
+**Will it take over my mouse?** Drive mode is enabled when you save and connect. Dry-run posts nothing, and Background acts in your apps while your pointer stays put. Esc twice stops everything in every mode.
 
 **What does `network (cache write failed)` mean in `freefall models`?** The list is fresh, but Freefall could not save it for offline use. Check that the `catalog` folder under your configured `data_dir` is writable, then retry with `--refresh`.
 

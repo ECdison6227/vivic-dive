@@ -527,6 +527,20 @@ def _quoted(s: str) -> str | None:
     return None
 
 
+def match_session(text: str, session) -> Intent | None:
+    """Use the same input target and clock for voice preflight, execution and queued tasks."""
+    front = getattr(session, "state", {}).get("frontmost_app")
+    app_name = getattr(session, "target_app", None) or (front if isinstance(front, str) else None)
+    clock = getattr(session, "clock", None)
+    return match(
+        text,
+        last_scroll=getattr(session, "last_scroll", None),
+        now=clock.now() if clock is not None else None,
+        platform=getattr(session, "platform", None),
+        app=app_name,
+    )
+
+
 def match(
     text: str,
     *,

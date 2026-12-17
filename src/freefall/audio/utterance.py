@@ -251,6 +251,23 @@ _FILLER_WORDS = {
 
 _CONNECTOR_SUFFIXES = ("然后", "那个", "就是", "而且", "还有", "但是", "不过", "所以", "接着", "顺便")
 
+# Deliberately closed phrases. Never strip paths or accept an arbitrary subject,
+# prefix or tail: adding an app, a URL or a command must always let the turn through.
+_IDLE_CHATTER = re.compile(
+    r"(?:(?:哎呀|唉|哎)[，,]?)?(?:"
+    r"真麻烦|搞什么|算了[，,]?算了|奇怪了|好累|累死我了|太累了|真烦|好困|"
+    r"(?:今天|今晚|中午|晚上)(?:咱们|我们)?吃什么|吃饭了吗|"
+    r"我去喝口水|我去倒杯水|(?:等会儿?|一会儿?)(?:再)?回来|我去接个电话|"
+    r"喂(?:[，,]?(?:你好|您好|哪位|你哪位|听得见吗|能听见吗|在听|我在听))?|"
+    r"你好|您好|大家好|早上好|晚上好|你来了|你回来啦"
+    r")(?:啊|呀|呢|啦|了)?[。！？!?，,…]*"
+)
+
+
+def is_idle_chatter(text: str) -> bool:
+    """Only for idle, unaddressed speech. Match a complete conversational phrase."""
+    return _IDLE_CHATTER.fullmatch("".join(text.split())) is not None
+
 
 def strip_wake_word(text: str) -> tuple[bool, str]:
     """Return `(matched, remainder)` when the utterance begins with a Vivic wake word."""

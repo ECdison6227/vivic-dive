@@ -151,6 +151,7 @@ public struct SessionCreate: Codable, Equatable, Sendable {
 /// the offline fake stay reachable from `freefall-client` for development only.
 public enum LiveProviders {
     public static let vivicDefault = "vivic:duplex-live-1"
+    public static let vivicDive = "vivic:vivic-live-dive"
     public static let appDefault = "vivic:duplex-live-1"
     public static let appVendors: Set<String> = ["vivic", "vivic-live", "duplex-live", "gemini-live", "gemini", "openai-realtime", "realtime", "openai"]
 
