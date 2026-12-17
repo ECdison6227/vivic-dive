@@ -135,6 +135,232 @@ _ZH_APP_ALIASES = {
 }
 _ZH_TASKY = re.compile(r"(?:然后|再|并且|顺便|并|接着|把|在.*里|给.*发|搜索|查一下|帮我看|，|；|。)")
 
+# Ambiguous folder/noun aliases excluded from speculative leading `open`:
+# e.g. "打开下载的文件" (a file, not Downloads folder), "打开设置，关提示音"
+# while already inside WeChat/Chrome (app settings, not macOS System Settings),
+# or "打开浏览器" when the user's default browser is Chrome rather than Safari.
+_LEADING_OPEN_EXCLUDE_ZH = frozenset(
+    {"下载", "桌面", "文稿", "照片", "信息", "设置", "浏览器", "预览", "邮件", "地图", "时钟", "音乐"}
+)
+_ZH_LEADING_APPS = tuple(
+    sorted(
+        ((k, v) for k, v in _ZH_APP_ALIASES.items() if k not in _LEADING_OPEN_EXCLUDE_ZH),
+        key=lambda kv: len(kv[0]),
+        reverse=True,
+    )
+)
+_EN_LEADING_APPS_MAP = {
+    "visual studio code": "Visual Studio Code",
+    "activity monitor": "Activity Monitor",
+    "system settings": "System Settings",
+    "google chrome": "Google Chrome",
+    "microsoft edge": "Microsoft Edge",
+    "microsoft word": "Microsoft Word",
+    "microsoft excel": "Microsoft Excel",
+    "microsoft powerpoint": "Microsoft PowerPoint",
+    "netease music": "NeteaseMusic",
+    "app store": "App Store",
+    "vs code": "Visual Studio Code",
+    "wechat": "WeChat",
+    "feishu": "Feishu",
+    "lark": "Lark",
+    "dingtalk": "DingTalk",
+    "slack": "Slack",
+    "discord": "Discord",
+    "telegram": "Telegram",
+    "whatsapp": "WhatsApp",
+    "safari": "Safari",
+    "chrome": "Google Chrome",
+    "arc": "Arc",
+    "firefox": "Firefox",
+    "edge": "Microsoft Edge",
+    "finder": "Finder",
+    "terminal": "Terminal",
+    "iterm2": "iTerm",
+    "iterm": "iTerm",
+    "warp": "Warp",
+    "notes": "Notes",
+    "reminders": "Reminders",
+    "calendar": "Calendar",
+    "contacts": "Contacts",
+    "textedit": "TextEdit",
+    "calculator": "Calculator",
+    "weather": "Weather",
+    "spotify": "Spotify",
+    "xcode": "Xcode",
+    "cursor": "Cursor",
+    "vscode": "Visual Studio Code",
+    "notion": "Notion",
+    "obsidian": "Obsidian",
+    "figma": "Figma",
+    "zoom": "zoom.us",
+    "bilibili": "Bilibili",
+    "douyin": "Douyin",
+    "qq": "QQ",
+    "keynote": "Keynote",
+    "pages": "Pages",
+    "numbers": "Numbers",
+}
+_EN_LEADING_APPS = tuple(sorted(_EN_LEADING_APPS_MAP.items(), key=lambda kv: len(kv[0]), reverse=True))
+_LEADING_PREFIX = re.compile(r"^(?:先\s*|给我\s*|小微[，,\s]*|first[,\s]+)+", re.I)
+_ZH_OPEN_VERB = re.compile(r"^(?:打开|启动|切到|切换到)\s*(.+)$")
+_EN_OPEN_VERB = re.compile(r"^(?:open|launch|switch\s+to)\s+(.+)$", re.I)
+_ZH_NON_APP_AFTER = re.compile(
+    r"^\s*(?:的|输入法|读书|开发者工具|开发者|小程序|文件传输|支付|官网|网站|网页|页面|链接|下载|安装包|文档|图标"
+    r"|视频号|公众号|商店|客户端|桌面版|网页版|插件|扩展|音乐|浏览器|邮箱|云盘|会议|客服|教程|帮助|账号|密码"
+    r"|发票|截图|录屏|图片|照片|文件|聊天记录|记录|备份|缓存|目录|文件夹|压缩包|日志|账单|凭证)"
+)
+_FILE_EXT_PREFIX = re.compile(r"^[^\s，,；;、。！？!?]{0,24}\.[A-Za-z0-9]{1,5}(?:$|[\s，,；;、。！？!?])")
+_ZH_CLAUSE_SEP = re.compile(
+    r"^(?:\s*[，,；;、]+\s*(?:(?:之后|以后|后)?\s*(?:再|然后|并且|顺便|并|接着))?\s*"
+    r"|\s*(?:之后|以后|后)\s*(?:再|然后|并且|顺便|并|接着)?\s*"
+    r"|\s*(?:再|然后|并且|顺便|并|接着)\s*)"
+)
+# Only allow unambiguous unseparated triggers after an app name; avoid bare
+# single-char verbs like "发"/"看"/"搜" that split filenames ("微信发票.pdf").
+_ZH_DIRECT_ACTION = re.compile(r"^\s*(?=(?:给|算|帮我|计算|搜索|查询|查看|发给|发消息|发一条|找一下|新建))")
+_LEADING_REJECT_WHOLE = re.compile(
+    r"[?？]|"
+    r"(?:不要|别|不用|无需|不必|不是要|没必要|不行|假装|算了|取消|放弃"
+    r"|等等|等一下|等一等|等会|等会儿|稍等|慢着|停下|停一下|暂停|打住"
+    r"|怎么|如何|为什么|为何|怎样|能不能|可不可以|是否|会不会|是不是|有没有|要不要|对不对|行不行|好不好"
+    r"|还是说|还是|或者|吗|呢(?:$|[\s，,。！!；;])"
+    r"|教程|步骤|教我|只告诉|只说|仅说明|如果|假如|假设|要是)|"
+    r"\b(?:how\s+to|how\s+do\s+i|how\s+can\s+i|why\s+does|why\s+did|don't|do\s+not|without\s+opening"
+    r"|just\s+tell|only\s+explain|never\s*mind|cancel|instead\s+of|pretend|if\s+i\s+open|when\s+i\s+open"
+    r"|wait|hold\s+on|actually\s+no|or\s+should|would\s+it|does\s+it|will\s+it|can\s+i|should\s+i)\b",
+    re.I,
+)
+_EN_CLAUSE_SEP = re.compile(
+    r"^(?:\s+app)?(?:\s*,\s*(?:and\s+then\s+|and\s+|then\s+)?|\s+(?:and\s+then|and|then)\s+)(.+)$", re.I
+)
+_FOLDER_ALIASES = frozenset({"downloads", "desktop", "documents"})
+_CANON_APP_NAMES = {
+    **{k.lower(): v.lower() for k, v in _ZH_APP_ALIASES.items()},
+    **{k.lower(): v.lower() for k, v in _EN_LEADING_APPS_MAP.items()},
+}
+
+
+def _match_en_app_prefix(text: str) -> tuple[str, str] | None:
+    low = text.lower()
+    for alias, canonical in _EN_LEADING_APPS:
+        if low.startswith(alias):
+            end = len(alias)
+            if end < len(text) and text[end].isascii() and (text[end].isalnum() or text[end] == "_"):
+                continue
+            return canonical, text[end:]
+    return None
+
+
+def is_same_front_app(opened: str, front: str | None) -> bool:
+    """Strict frontmost-app check for skipping redundant speculative `open`.
+
+    Unlike `brain.loop.same_app`, a Finder frontmost window does NOT match
+    arbitrary apps (so opening Calculator from Finder is never skipped), and
+    folder aliases (`Downloads`, `Desktop`, `Documents`) always return False.
+    """
+    if not isinstance(front, str):
+        return False
+    a = opened.strip().lower().removesuffix(".app").strip()
+    b = front.strip().lower().removesuffix(".app").strip()
+    if not (a and b) or a in _FOLDER_ALIASES:
+        return False
+    if a == b:
+        return True
+    return _CANON_APP_NAMES.get(a, a) == _CANON_APP_NAMES.get(b, b)
+
+
+def match_leading_open(text: str, *, platform: str | None = None) -> tuple[Intent, str] | None:
+    """Extract a safe, unambiguous leading `open <known app>` clause from a
+    compound command so the brain can bring the app to the front at 0 ms before
+    turn 1 of the vision planner. Returns `(Intent("open", ...), remainder)` or
+    `None`. Single-step opens, URLs, paths, negated clauses, and ambiguous nouns
+    return `None`.
+    """
+    if not isinstance(text, str) or len(text) > MAX_TYPE_CHARS + 64:
+        return None
+    raw = text.strip()
+    hub_suffix = ""
+    if "\n" in raw:
+        first_line, sep, tail = raw.partition("\n")
+        if not tail.startswith("[关联文件中转站条目:"):
+            return None
+        raw, hub_suffix = first_line.strip(), sep + tail
+    if not raw or _LEADING_REJECT_WHOLE.search(raw):
+        return None
+    # Strip polite/wake prefixes and optional "先" / "first" in a short loop,
+    # never stripping negations ("不要"/"别"/"don't") or conditionals ("如果").
+    s = raw
+    while True:
+        nxt = _POLITE.sub("", s).lstrip()
+        nxt = _LEADING_PREFIX.sub("", nxt).lstrip()
+        if nxt == s:
+            break
+        s = nxt
+    if not s:
+        return None
+
+    m_zh = _ZH_OPEN_VERB.match(s)
+    if m_zh:
+        rest = m_zh.group(1).strip()
+        if not rest or instant_link(rest.split()[0]):
+            return None
+        mapped: str | None = None
+        after = ""
+        for lq, rq in (("「", "」"), ("“", "”"), ('"', '"'), ("'", "'")):
+            if rest.startswith(lq) and rq in rest[1:]:
+                quoted_part, _, after_q = rest[1:].partition(rq)
+                if quoted_part in _ZH_APP_ALIASES and quoted_part not in _LEADING_OPEN_EXCLUDE_ZH:
+                    mapped = (
+                        "Notepad"
+                        if quoted_part == "记事本" and resolve_platform(platform) == "windows"
+                        else _ZH_APP_ALIASES[quoted_part]
+                    )
+                    after = after_q
+                elif (en_hit := _EN_LEADING_APPS_MAP.get(quoted_part.strip().lower())) is not None:
+                    mapped = en_hit
+                    after = after_q
+                break
+        if mapped is None:
+            for alias, canonical in _ZH_LEADING_APPS:
+                if rest.startswith(alias):
+                    mapped = "Notepad" if alias == "记事本" and resolve_platform(platform) == "windows" else canonical
+                    after = rest[len(alias) :]
+                    break
+        if mapped is None and (en_prefix := _match_en_app_prefix(rest)) is not None:
+            mapped, after = en_prefix
+        if mapped is None or not after or _ZH_NON_APP_AFTER.match(after) or _FILE_EXT_PREFIX.match(after):
+            return None
+        m_sep = _ZH_CLAUSE_SEP.match(after)
+        if m_sep:
+            remainder = after[m_sep.end() :].strip()
+        elif _ZH_DIRECT_ACTION.match(after):
+            remainder = after.strip()
+        else:
+            return None
+        if not remainder.strip(".,;!?，。；！？、 "):
+            return None
+        return Intent("open", text=mapped), remainder + hub_suffix
+
+    m_en = _EN_OPEN_VERB.match(s)
+    if m_en:
+        rest = m_en.group(1).strip()
+        en_prefix = _match_en_app_prefix(rest)
+        if en_prefix is None:
+            return None
+        mapped, after = en_prefix
+        if _FILE_EXT_PREFIX.match(after):
+            return None
+        m_sep = _EN_CLAUSE_SEP.match(after)
+        if not m_sep:
+            return None
+        remainder = m_sep.group(1).strip()
+        if not remainder.strip(".,;!? "):
+            return None
+        return Intent("open", text=mapped), remainder + hub_suffix
+
+    return None
+
 
 def _match_chinese(s: str, *, last_scroll, now, platform, app) -> Intent | None:
     """Deliberately minimal local zero-LLM matcher for Chinese commands.
@@ -183,7 +409,9 @@ def _match_chinese(s: str, *, last_scroll, now, platform, app) -> Intent | None:
             return Intent("scroll", dy=NOTCH_PX)
         return None
 
-    # Open app / folder / URL
+    # Open app / folder / URL (skip compound tasks like "打开计算器算 248+752"
+    # so they go to the planner with speculative leading open instead of
+    # being misparsed as `open "计算器算 248+752"`).
     m_open = re.fullmatch(r"(?:打开|启动|切到|切换到)\s*(.+)", clean)
     if m_open and not _ZH_TASKY.search(m_open.group(1)):
         target = m_open.group(1).strip().strip("「」\"'“”")
@@ -192,6 +420,13 @@ def _match_chinese(s: str, *, last_scroll, now, platform, app) -> Intent | None:
             if target == "记事本" and resolve_platform(platform) == "windows":
                 mapped = "Notepad"
             return Intent("open", text=mapped)
+        if (
+            _LEADING_REJECT_WHOLE.search(s)
+            or match_leading_open(clean, platform=platform) is not None
+            or _FILE_EXT_PREFIX.match(target)
+            or target.endswith(("设置", "页面", "网页", "官网", "记录", "消息", "文件", "提醒", "步骤"))
+        ):
+            return None
         if link := instant_link(target):
             return Intent("open", text=link)
         if target and len(target) <= MAX_OPEN_CHARS and _OPEN_NAME.match(target):

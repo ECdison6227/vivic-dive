@@ -212,10 +212,16 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 .frame(width: 210)
             }
-            Text("开启持续监听时麦克风保持常开（系统橙色指示灯亮起），音频仅在本机识别；首次使用自动从国内镜像下载并校验 SHA-256（≥14 GB 内存默认 Qwen3-ASR 约 940 MB，8 GB 默认 SenseVoice 约 240 MB）。")
+            Text("开启持续监听时麦克风保持常开（系统橙色指示灯亮起），音频仅在本机识别；首次使用自动从国内镜像下载并校验 SHA-256。≥14 GB 内存默认高精度（约 940 MB，运行约占 2.2 GB 内存）；8 GB 内存默认轻快（约 240 MB，运行约占 0.9 GB 内存），建议保持「自动」或「轻快」。")
                 .font(T.caption)
                 .foregroundStyle(P.ink3)
                 .fixedSize(horizontal: false, vertical: true)
+            if state.localASRModel == "qwen3-asr" && ProcessInfo.processInfo.physicalMemory < 14 * 1024 * 1024 * 1024 {
+                Text("当前 Mac 内存低于 14 GB，高精度模式约占 2.2 GB 内存，可能引起卡顿，建议改回「自动」或「轻快」。")
+                    .font(T.caption)
+                    .foregroundStyle(P.holdDeep)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Text("屏幕边缘流光（后台/教学）")
                     .font(T.body)

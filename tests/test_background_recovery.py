@@ -60,7 +60,7 @@ def test_no_target_app_in_background_is_feedback_and_the_planner_recovers(monkey
     async def run():
         async with client("background", platform="macos") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
-            await send(ws, "input.text.append", text="open Safari and search for kites")
+            await send(ws, "input.text.append", text="search for kites in Safari")
             first = (await until(ws, "computer.commands"))["cmds"][0]
             assert first["line"] == "press cmd+l" and first["mode"] == "background"
             await refuse(ws, first, "no_target_app")
@@ -127,7 +127,7 @@ def test_refusals_in_a_row_are_capped(monkeypatch):
         async with client("background", platform="macos") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
             s.cfg.max_turns = 10
-            await send(ws, "input.text.append", text="open Safari and search for kites")
+            await send(ws, "input.text.append", text="search for kites in Safari")
             for _ in range(MAX_RECOVERIES + 1):
                 c = (await until(ws, "computer.commands"))["cmds"][0]
                 await refuse(ws, c, "no_target_app")
@@ -153,7 +153,7 @@ def test_everything_else_still_stops_the_task(monkeypatch, mode, error):
     async def run():
         async with client(mode, platform="macos", drive_consent=True) as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
-            await send(ws, "input.text.append", text="open Safari and search for kites")
+            await send(ws, "input.text.append", text="search for kites in Safari")
             c = (await until(ws, "computer.commands"))["cmds"][0]
             await refuse(ws, c, error)
             await until(ws, "task.updated", state="stopped")

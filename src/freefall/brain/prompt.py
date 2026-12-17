@@ -29,7 +29,10 @@ def plain_note(text: str) -> str:
 
 
 _MAC_SHORTCUTS = """- Prefer native macOS keyboard shortcuts combined with clicks: cmd+t opens a new tab, cmd+l focuses a browser address bar, cmd+w closes a tab, cmd+f searches the page, cmd+tab switches apps, cmd+space opens Spotlight, arrow keys / tab / return navigate lists and dialogs.
-- Combine deterministic steps into one short batch when safe (e.g. press cmd+t -> type "query" -> press return) instead of taking multiple turns.
+- Combine deterministic steps into one short batch when safe (at most 6 lines per turn, e.g. press cmd+t -> type "query" -> press return) instead of taking multiple turns:
+  - WeChat: press cmd+f -> type "contact" to search, then STOP and verify the matching contact/chat on the next screenshot before selecting it or typing the message (never draft or send into an unverified search result). If the right chat is already open, type "message" directly.
+  - Feishu / Slack: press cmd+k -> type "contact" to open the quick switcher, then STOP and verify the match before typing.
+  - System Settings: press cmd+f -> press cmd+a -> type "keyword", then STOP to inspect results (or select the item directly if already visible).
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return."""
 # Off macOS the shortcut key is ctrl; `cmd` (alias win) is the Windows or Super key.
 _WINDOWS_SHORTCUTS = """- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps.
@@ -128,7 +131,7 @@ SYSTEM_PROMPT = _platform_prompt()
 # every mode. The terminal runner has no such command and keeps Spotlight.
 _MAC_SPOTLIGHT_LINE = """- Prefer native macOS keyboard shortcuts combined with clicks: cmd+t opens a new tab, cmd+l focuses a browser address bar, cmd+w closes a tab, cmd+f searches the page, cmd+tab switches apps, cmd+space opens Spotlight, arrow keys / tab / return navigate lists and dialogs."""
 _MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that when open "Name" works directly.
-- Prefer keyboard shortcuts inside an app (and batch deterministic sequences like press cmd+t -> type "query" -> press return): cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document, arrow keys / return navigate lists and forms."""
+- Prefer keyboard shortcuts inside an app (batching deterministic sequences per the rule below): cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document, arrow keys / return navigate lists and forms."""
 OPEN_COMMAND_LINE = (
     'open "https://example.com" or open "mailto:user@example.com" (draft only, never sends; encode spaces as %20)\n'
     'open "Name"               (open an app or folder, or switch to an app: open "Safari")\n'

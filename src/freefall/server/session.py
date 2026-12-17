@@ -545,7 +545,12 @@ class Session:
                     self._last_say_outcome = ""
                     saved_mode = self.mode if nxt.mode else None
                     try:
-                        await self.start(prompt_text, mode=nxt.mode, user=(nxt.origin == "user"))
+                        await self.start(
+                            prompt_text,
+                            mode=nxt.mode,
+                            user=(nxt.origin == "user"),
+                            speculative=(nxt.origin in ("user", "voice")),
+                        )
                         started_key = self.current
                         job = self.job
                         if job is not None:
@@ -1324,7 +1329,7 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0])
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
+    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False, speculative=None):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not."""
@@ -1352,13 +1357,29 @@ class Session:
             )
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
-        self.require_key(provider or self.cfg.provider)
+        effective_mode = mode or self.mode
+        spec = provider or self.cfg.provider
+        self.require_key(spec)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
-        if scripted(provider or self.cfg.provider) and not self.scripted_ok(mode or self.mode):
+        if scripted(spec) and not self.scripted_ok(effective_mode):
             raise DryRunOnly()
+        allow_speculative = bool(user) if speculative is None else bool(speculative)
+        leading_open = None
+        if (
+            allow_speculative
+            and routine is None
+            and key is None
+            and provider is None
+            and self.target_app is None
+            and not self.local
+            and resolve_platform(self.platform) == "macos"
+            and effective_mode in ("drive", "background")
+            and not scripted(spec)
+        ):
+            leading_open = instant.match_leading_open(text, platform=self.platform)
         previous = self.mode
-        self.mode = mode or self.mode
+        self.mode = effective_mode
         try:
             b = self.brain(provider, decider, planning=True, model=NoModel() if routine else None)
         except Exception:
@@ -1374,7 +1395,7 @@ class Session:
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
         self._turn_idle.clear()
-        self.job = asyncio.create_task(self.plan(b, t, routine))
+        self.job = asyncio.create_task(self.plan(b, t, routine, leading_open=leading_open, decider=decider))
         return self.describe(t)
 
     async def fresh(self):
@@ -1383,7 +1404,107 @@ class Session:
                 raise ValueError("waiting for a fresh frame")
             self.fresh_after = None
 
-    async def plan(self, b, t, routine=None):
+    async def _run_leading_open(self, b, lead_intent, lead_rest, decider=None) -> None:
+        """Speculatively bring a leading known app to the front before turn 1.
+
+        Uses an isolated `NoModel` brain so a missing app (e.g. `open_not_found`)
+        never trips `b.killswitch` and cleanly falls back to normal planning,
+        while still passing through `WireGate`, `WireSink`, and `wait_speech_hold`.
+        """
+        if self.stopping or self.guard_tripped():
+            return
+        is_drive = self.mode == "drive"
+        has_frontmost = isinstance(self.state.get("frontmost_app"), str)
+        if is_drive and has_frontmost and instant.is_same_front_app(lead_intent.text, self.state.get("frontmost_app")):
+            return
+        frame = self.ring.newest() or await self.ring.wait_first(timeout=5.0)
+        if frame is None or self.stopping or self.guard_tripped():
+            return
+        open_lines = instant.plan(lead_intent, frame.width, frame.height)
+        open_b = self.brain(decider=decider, model=NoModel())
+        dispatch_t = self.clock.now()
+        try:
+            await open_b.raw(open_lines)
+        except (asyncio.CancelledError, TimeoutError):
+            raise
+        except Exception as exc:
+            log(f"speculative open {lead_intent.text!r} skipped: {error_text(exc)}")
+            return
+        if self.stopping or self.guard_tripped():
+            b.killswitch.trigger("stopped")
+            return
+        last = open_b.timings[-1].extra if open_b.timings else {}
+        if last.get("verdict") == "deny":
+            b.killswitch.trigger("command denied")
+            return
+        ok = len(open_b.timings) == len(open_lines) and not last.get("error") and not last.get("skipped")
+        if not ok:
+            return
+        posted_t = open_b._last_dispatch_t if open_b._last_dispatch_t is not None else dispatch_t
+        client_t = open_b._last_posted_client_t
+        base_wait = max(0.0, float(self.cfg.app_response_timeout_s))
+        frontmost_confirmed = False
+        frame_refreshed = False
+        if is_drive:
+            if has_frontmost or isinstance(self.state.get("frontmost_app"), str):
+                # Wait up to 2.5s (bounded when tests shrink app_response_timeout_s)
+                # for macOS to report the launched app in front (covers cold launch).
+                max_front_wait = min(2.5, base_wait * 1.5) if base_wait >= 0.1 else base_wait
+                deadline = self.clock.now() + max_front_wait
+                while not (self.stopping or self.guard_tripped()):
+                    if instant.is_same_front_app(lead_intent.text, self.state.get("frontmost_app")):
+                        frontmost_confirmed = True
+                        break
+                    rem = deadline - self.clock.now()
+                    if rem <= 0:
+                        break
+                    await asyncio.sleep(min(0.05, rem))
+                frame_wait = min(0.45, base_wait)
+            else:
+                frame_wait = min(0.85, base_wait)
+            if frame_wait > 0 and not (self.stopping or self.guard_tripped()):
+                changed = await self.ring.wait_change_after(posted_t, frame_wait, client_t=client_t)
+                if changed is not None:
+                    frame_refreshed = True
+                    await self.ring.wait_change_after(changed.t, min(0.12, frame_wait))
+        else:
+            # Background open does not bring the app to front; keep settle brief.
+            bg_wait = min(0.25, base_wait)
+            if bg_wait > 0 and not (self.stopping or self.guard_tripped()):
+                await self.ring.wait_change_after(posted_t, bg_wait, client_t=client_t)
+        if self.stopping or self.guard_tripped():
+            b.killswitch.trigger("stopped")
+            return
+        # Refresh the client-state hint captured before `open` ran so the planner
+        # never sees stale `frontmost_app` contradicting the launched app.
+        b.hints[:] = [h for h in b.hints if not h.startswith("Client state (untrusted): ")]
+        state_hint = {k: v for k, v in self.state.items() if k not in ("ax_focus", "drive_consent")}
+        if state_hint:
+            b.hints.append("Client state (untrusted): " + json.dumps(state_hint)[:1024])
+        b.confirmed.extend(open_b.confirmed)
+        b._opened = lead_intent.text
+        # Phrase in past tense scoped strictly to the initial turn so a later switch
+        # to another app is never misled by this hint; on later turns trust the screenshot.
+        if not is_drive:
+            hint = (
+                f'Initial step (before turn 1): ran open "{lead_intent.text}" as the background target; '
+                f"continue with: {lead_rest}"
+            )
+        elif frontmost_confirmed and frame_refreshed:
+            hint = (
+                f'Initial step (before turn 1): opened "{lead_intent.text}" (frontmost with refreshed frame at task start). '
+                f"Do NOT repeat that open on turn 1; on later turns always follow the current screenshot if you switch apps. "
+                f"Continue with: {lead_rest}"
+            )
+        else:
+            hint = (
+                f'Initial step (before turn 1): sent open "{lead_intent.text}", but its refreshed screenshot is not yet confirmed. '
+                f"Check the current screenshot first before clicking or typing; once it is visible, continue with: {lead_rest}"
+            )
+        b.hints.append(hint)
+        b.private_hints.append(hint)
+
+    async def plan(self, b, t, routine=None, leading_open=None, decider=None):
         candidate = None
         try:
             await self.publish_tasks()
@@ -1393,6 +1514,8 @@ class Session:
                 self.planning = b
                 try:
                     if routine is None:
+                        if leading_open is not None:
+                            await self._run_leading_open(b, leading_open[0], leading_open[1], decider=decider)
                         result = await b.run(t.title)
                     else:
                         result = await routines.replay(b, routine)
