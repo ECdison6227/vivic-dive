@@ -222,7 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         refreshIndicator()  // the tooltip names the chosen talk shortcut
         let h = Hotkey(id: 1, keyCode: UInt32(talk.keyCode), modifiers: talk.carbonModifiers,
                        down: { [weak self] in self?.state.startListening() },
-                       up: { [weak self] in self?.state.stopListening() })
+                       up: { [weak self] in self?.state.handleTalkKeyUp() })
         if h.registered { hotkey = h } else { taken.append(talk.display) }
         if let stop = state.companion.stop {
             let s = Hotkey(id: 2, keyCode: UInt32(stop.keyCode), modifiers: stop.carbonModifiers,

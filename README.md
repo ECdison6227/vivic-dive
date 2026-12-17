@@ -251,8 +251,7 @@ The on-device Canary model uses this setting for English (`en`), French (`fr`), 
 |---|---|
 | Screen Recording | frames for the model |
 | Accessibility | pressing buttons, focusing fields and inserting text; posting input; noticing when you touch the mouse or keyboard |
-| Microphone | click-to-talk on-device dictation (listens until ~1.25 s of silence or click to stop), push-to-talk shortcut, or optional Live mode |
-| Speech Recognition | Local open-source continuous listening (`sherpa-onnx` + Silero VAD + SenseVoice-Small / Qwen3-ASR-0.6B, audio stays on Mac) |
+| Microphone | local open-source continuous listening (`sherpa-onnx` + Silero VAD + SenseVoice-Small / Qwen3-ASR-0.6B, audio stays on Mac; orange indicator shown while active), push-to-talk shortcut, or optional Live mode |
 | Input Monitoring | only if macOS refuses the listen-only input tap without it |
 
 If screen capture cannot start, the overlay says why. Check Screen Recording for Freefall under System Settings > Privacy & Security; after granting it, quit and reopen Freefall, since macOS applies the permission only to a new launch. In Private mode, select an app and keep its window visible on the current desktop, then reconnect. Private mode never falls back to sharing your whole display.
@@ -475,7 +474,7 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 **Where do my keys go?** The app keeps them in your login Keychain and passes the ones the brain needs (your model's key, the Live model's key, and OpenAI's for voice) to the brain it starts, as environment variables of that one process. A brain you start yourself, and the command line, read your environment instead. Keys are never written to files or logs, and provider errors that echo a key back are scrubbed before they are shown or logged.
 
-**What leaves my Mac?** Your whole screen while Vivic Dive runs (or one app's windows in Private mode), the text of the app you are using, and voice audio only when a cloud STT or optional Live mode is enabled (Single-Key mode uses on-device Apple Speech recognition). See [What leaves your computer](#what-leaves-your-computer). There is no telemetry. Pick a local model if nothing should leave the machine.
+**What leaves my Mac?** Your whole screen while Vivic Dive runs (or one app's windows in Private mode) and the text of the app you are using. In Single-Key mode, raw voice audio stays on your Mac and is transcribed locally with `sherpa-onnx`; only utterances that pass local filtering and are still ambiguous are sent as short text (no audio, no screenshot) to your configured model to judge whether you were addressing Vivic Dive, and ignored utterances are discarded without logging. Raw voice audio leaves your Mac only when a cloud STT or optional Live mode is enabled. See [What leaves your computer](#what-leaves-your-computer). There is no telemetry. Pick a local model if nothing should leave the machine.
 
 **Will it take over my mouse?** Only in Drive mode, which you have to allow in Settings. Dry-run posts nothing, and Background acts in your apps while your pointer stays put. Esc twice stops everything in every mode.
 

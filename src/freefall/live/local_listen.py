@@ -51,7 +51,7 @@ CONNECTOR_WAIT_S = 0.60
 FOLLOWUP_WINDOW_S = 12.0
 IDLE_THRESHOLD = 0.85
 ACTIVE_THRESHOLD = 0.60
-ROUTER_TIMEOUT_S = 2.5
+ROUTER_TIMEOUT_S = 6.5
 MAX_QUEUE_CHUNKS = 64  # ~2.5 s of 40 ms chunks; drop oldest when overloaded
 
 _ROUTER_SYSTEM = (
@@ -635,8 +635,16 @@ class LocalListenBackend:
             decision = await router(text, ctx)
             if decision is None:
                 # Fail closed on idle when router cannot answer; if woke while busy, amend safely.
+                # During an active task or follow-up window, surface a brief hint under the cloud
+                # instead of silently swallowing the user's utterance on a transient timeout.
                 if woke and busy:
                     await self._dispatch_intent(text, op="amend", task=text, allow_instant=False)
+                elif busy or in_followup:
+                    await self._events_q.put(
+                        LiveEvent(
+                            "activity", text="user", active=False, meta={"quiet": True, "detail": "没听清，再说一次"}
+                        )
+                    )
                 else:
                     await self._on_quiet_release()
                 return

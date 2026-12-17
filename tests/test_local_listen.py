@@ -22,6 +22,7 @@ from freefall.audio.utterance import (
 from freefall.config import Config
 from freefall.live import LIVE_VENDORS
 from freefall.live.local_listen import (
+    ROUTER_TIMEOUT_S,
     SAMPLE_RATE,
     VAD_WINDOW,
     LocalListenBackend,
@@ -274,5 +275,30 @@ def test_local_listen_worker_pipeline_and_backpressure():
         assert found is not None and found.args["intent"] == "检查状态"
         assert asr.calls >= 1
         await backend.close()
+
+    asyncio.run(run())
+
+
+def test_router_timeout_is_generous_and_hints_when_followup():
+    assert ROUTER_TIMEOUT_S >= 6.0
+
+    async def run() -> None:
+        async def slow_none(_t: str, _c: dict):
+            return None
+
+        backend = LocalListenBackend(
+            "sensevoice",
+            Config(provider="fake:demo"),
+            vad_factory=lambda _: FakeVAD(),
+            asr_factory=lambda _k, _d: FakeASR("换成深色的"),
+            router_fn=slow_none,
+        )
+        backend.bind_session(FakeSession(busy=False))
+        await backend.connect("sys", [])
+        backend.touch_interaction()  # inside follow-up window
+        await backend._handle_final_utterance("换成深色的")
+        await backend.close()
+        evs = [e async for e in backend.events()]
+        assert any(e.kind == "activity" and e.meta.get("detail") == "没听清，再说一次" for e in evs)
 
     asyncio.run(run())

@@ -964,8 +964,8 @@ public final class ClientSession {
     }
 
     func ink(_ i: InkDraw) {
-        // Internal `inspect` crop rectangles are protocol debug events, not user-facing annotations in Drive mode.
-        guard config.mode == .guide || i.shape != "rect" else { return }
+        // Internal `inspect` crop rectangles are protocol debug events; Guide mode uses `DrawOverlay` (`draw.draw`).
+        guard i.shape != "rect" else { return }
         guard let o = overlay, let m = latest else { return }
         let x = i.params["x"]?.double ?? 0, y = i.params["y"]?.double ?? 0
         let w = i.params["w"]?.double ?? i.params["r"].map { ($0.double ?? 10) * 2 } ?? 40

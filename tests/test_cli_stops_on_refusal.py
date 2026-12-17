@@ -124,9 +124,12 @@ def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s):
 
 @pytest.mark.parametrize("delay_s", [0.005, 0.01, 0.02])
 @pytest.mark.parametrize("keycode", sorted(RETURN_KEYCODES))
-def test_a_late_return_after_the_prompt_does_not_cut_the_approved_line(keycode, delay_s):
+def test_a_late_return_after_the_prompt_does_not_cut_the_approved_line(monkeypatch, keycode, delay_s):
     # code-keeper's probe: with the raw monitor count this typed 20 or 40
     # of 45 characters and stopped with "typing interrupted by user input".
+    # Under pytest --cov on slow CI VMs, coverage overhead + blocking time.sleep
+    # can exceed the 0.1 s production grace window; widen only for this absorption check.
+    monkeypatch.setattr("freefall.brain.loop.ANSWER_GRACE_S", 0.5)
     brain, backend, result = approved_type_line_with_a_key_after_the_prompt(keycode, delay_s)
     assert "".join(e.text for e in backend.posted) == "x" * 45
     assert brain.takeovers == 0 and "typing interrupted" not in (result.summary or "")

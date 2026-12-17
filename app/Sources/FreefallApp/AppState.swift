@@ -1324,6 +1324,14 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Hotkey key-up handler: in Single-Key continuous listening mode, key-down toggles listening on/off,
+    /// so releasing the key must NOT immediately turn it back off.
+    func handleTalkKeyUp() {
+        if localListenActive { return }
+        if wantsLocalContinuousListen && !cloudLiveActive { return }
+        stopListening()
+    }
+
     func stopListening() {
         if localListenActive {
             setLocalListen(false)
