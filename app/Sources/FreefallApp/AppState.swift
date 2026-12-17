@@ -312,7 +312,7 @@ final class AppState: ObservableObject {
     /// "Play a test reply" (onboarding and Settings > Voice): one fixed line in
     /// the picked voice. No microphone, no brain. The cloud voice sends only
     /// this line to OpenAI, and only with its key saved; otherwise it plays on this Mac.
-    static let testReplyText = "Hi, I'm Freefall. Hold the talk keys and tell me what to do."
+    static let testReplyText = "Hi, I'm Vivic Dive. Press the talk shortcut to start listening, and press again to stop."
     var testVoice: SpeechEngine?
 
     func playTestReply(_ text: String = AppState.testReplyText) {

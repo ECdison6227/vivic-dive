@@ -19,4 +19,10 @@ import Testing
     state.stopListening()
     #expect(!state.localListenActive)
     #expect(!state.live)
+
+    // Releasing the talk shortcut after toggling OFF must stay a clean no-op (never restart or error).
+    state.handleTalkKeyUp()
+    #expect(!state.localListenActive)
+    #expect(!state.live)
+    #expect(!state.listening)
 }

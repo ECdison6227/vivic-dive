@@ -233,7 +233,7 @@ To run the brain yourself (another port, a remote machine, your own keys from th
 freefall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
 ```
 
-**Talk: hold ⌃Space** (Control and Space) from any app, and let go when you are done. The default is ⌃⇧Space (Control+Shift+Space) on a Mac with more than one keyboard layout, because macOS switches the input source on ⌃Space there. Or type in the popover. The shortcut is shown on the last onboarding screen, under the popover's ask field and in Settings > Shortcuts. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
+**Talk: press ⌃Space once** (Control and Space) from any app to start continuous local listening, and press again to turn it off (when an external cloud speech-to-text provider is configured, hold while speaking and release when done). The default is ⌃⇧Space (Control+Shift+Space) on a Mac with more than one keyboard layout, because macOS switches the input source on ⌃Space there. Or type in the popover. The shortcut is shown on the last onboarding screen, under the popover's ask field and in Settings > Shortcuts. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
 
 If short push-to-talk clips are transcribed in the wrong language, add an ISO 639-1 language code (such as `fr` for French or `zh` for Chinese) at the top level of the brain's `~/.config/freefall/config.toml`:
 
@@ -442,7 +442,7 @@ While Freefall runs, it streams your screen to the model you pick, like other sc
 | What | Whole screen (default) | Private mode (one app) |
 |---|---|---|
 | Screen frames | Every window on the display you use | That app's windows only, the rest black |
-| Voice | On-device dictation stays on Mac when using Single-Key mode; cloud audio is sent only when push-to-talk cloud STT or optional Live mode is turned on | Same |
+| Voice | Raw audio stays on Mac when using Single-Key mode (`sherpa-onnx` local continuous listening); ambiguous utterances are sent as short text (no audio, no screenshot) to your configured model to judge whether you addressed Vivic Dive, and ignored utterances are discarded without logging. Raw audio leaves your Mac only when cloud STT or optional Live mode is turned on | Same |
 | Accessibility text | The app being acted on; never password fields | That app only; never password fields |
 
 | Who gets it | What | How often |

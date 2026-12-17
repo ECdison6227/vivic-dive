@@ -302,3 +302,49 @@ def test_router_timeout_is_generous_and_hints_when_followup():
         assert any(e.kind == "activity" and e.meta.get("detail") == "没听清，再说一次" for e in evs)
 
     asyncio.run(run())
+
+
+def test_live_agent_forwards_quiet_hint_while_task_is_busy():
+    from freefall.live.agent import LiveAgent
+    from freefall.live.base import LiveEvent
+
+    async def run() -> None:
+        emitted: list[tuple[str, dict]] = []
+        auras: list[tuple[str, str]] = []
+
+        class BusySess:
+            clock = SimpleNamespace(now=lambda: 1.0)
+            state = {}
+            target_app = None
+
+            def turn_busy(self) -> bool:
+                return True
+
+            async def emit(self, typ: str, **kw) -> None:
+                emitted.append((typ, kw))
+
+            async def emit_aura(self, phase: str, *, intensity: float = 0.5, detail: str = "") -> None:
+                auras.append((phase, detail))
+
+        class StubBackend:
+            name = "local-listen:sensevoice"
+            is_orchestrated_voice = True
+            is_local_only_voice = True
+            supports_vision = False
+            max_fps = 0.0
+            audio_rate = 16000
+            prefers_crops = False
+
+            async def events(self):
+                yield LiveEvent(
+                    "activity", text="user", active=False, meta={"quiet": True, "detail": "没听清，再说一次"}
+                )
+                yield LiveEvent("activity", text="user", active=False, meta={"quiet": True})
+
+        agent = LiveAgent(BusySess(), StubBackend(), None, None, speak=False)  # type: ignore[arg-type]
+        await agent._events()
+        # Explicit hint MUST surface under the cloud even while busy without flipping phase back to listening.
+        assert auras == [("acting", "没听清，再说一次")]
+        assert len([e for e in emitted if e[0] == "live.activity"]) == 2
+
+    asyncio.run(run())

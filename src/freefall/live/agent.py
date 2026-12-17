@@ -658,8 +658,13 @@ class LiveAgent:
             else:
                 if ev.meta.get("quiet"):
                     detail = str(ev.meta.get("detail") or "")
-                    if not s.turn_busy():
-                        await s.emit_aura("listening", intensity=0.45, detail=detail)
+                    if detail:
+                        # Surface explicit quiet hints (e.g. "没听清，再说一次") under the top cloud
+                        # even while a task is busy, without flipping an active phase back to listening.
+                        phase = "acting" if s.turn_busy() else "listening"
+                        await s.emit_aura(phase, intensity=0.55 if s.turn_busy() else 0.45, detail=detail)
+                    elif not s.turn_busy():
+                        await s.emit_aura("listening", intensity=0.45, detail="")
                 else:
                     await s.emit_aura("thinking", intensity=0.6, detail="理解中")
             await s.emit("live.activity", who="user", active=ev.active)
