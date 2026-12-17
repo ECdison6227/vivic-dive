@@ -123,10 +123,10 @@ struct OverlayRootView: View {
                     }
                     .padding(.horizontal, 11)
                     .padding(.vertical, 5)
-                    .frame(maxWidth: 340)
                     .background(.regularMaterial, in: Capsule())
                     .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
                     .shadow(color: Color.black.opacity(0.12), radius: 8, y: 3)
+                    .frame(maxWidth: 320)
                     .allowsHitTesting(false)
                     .position(x: min(max(180, cloudX), max(180, size.width - 180)), y: menuBarHeight + 19)
                     .animation(Theme.Motion.snappy, value: model.cloudStatus)

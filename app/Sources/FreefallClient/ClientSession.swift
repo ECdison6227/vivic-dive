@@ -892,14 +892,17 @@ public final class ClientSession {
                 }()
                 let phase = AuraPhase(wire: aura.phase)
                 let rawDetail = (aura.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let isRawCmd = ["click ", "double ", "move ", "drag ", "scroll ", "press ", "type ", "wait "]
-                    .contains { rawDetail.lowercased().hasPrefix($0) }
-                overlay?.model.targetNote = (phase == .acting && focusPt != nil && !rawDetail.isEmpty && !isRawCmd) ? rawDetail : nil
+                let lowerDetail = rawDetail.lowercased()
+                let isRawCmd = ["click ", "double ", "move ", "drag ", "scroll ", "press ", "type ", "wait ", "inspect ", "box ", "circle ", "arrow ", "done ", "say ", "open ", "copy ", "hold ", "release "]
+                    .contains { lowerDetail.hasPrefix($0) }
+                let isGenericState = ["", "idle", "listening", "thinking", "working", "done", "paused", "waiting", "acting", "speaking", "待命中", "正在聆听", "正在思考", "正在操作", "理解中", "已连接", "持续聆听已开启"]
+                    .contains(lowerDetail)
+                overlay?.model.targetNote = (phase == .acting && focusPt != nil && !rawDetail.isEmpty && !isRawCmd && !isGenericState) ? rawDetail : nil
                 overlay?.model.setAura(phase: phase, intensity: aura.intensity ?? 0.72, focus: focusPt,
                                        holdSeconds: phase == .interrupted ? 0.55 : 2.5)
-                if rawDetail.isEmpty && phase == .listening {
+                if rawDetail.isEmpty && (phase == .listening || phase == .idle) {
                     if overlay?.model.state != .error { overlay?.model.setCloudStatus("") }
-                } else if !rawDetail.isEmpty && !isRawCmd && rawDetail != "待命中" && rawDetail != "正在聆听" {
+                } else if !isRawCmd && !isGenericState {
                     let keep = rawDetail.contains("下载") || rawDetail.contains("加载") || phase == .error
                     overlay?.model.setCloudStatus(rawDetail, duration: keep ? 0 : (phase == .interrupted ? 1.5 : 2.5))
                 }
@@ -961,6 +964,8 @@ public final class ClientSession {
     }
 
     func ink(_ i: InkDraw) {
+        // Internal `inspect` crop rectangles are protocol debug events, not user-facing annotations in Drive mode.
+        guard config.mode == .guide || i.shape != "rect" else { return }
         guard let o = overlay, let m = latest else { return }
         let x = i.params["x"]?.double ?? 0, y = i.params["y"]?.double ?? 0
         let w = i.params["w"]?.double ?? i.params["r"].map { ($0.double ?? 10) * 2 } ?? 40

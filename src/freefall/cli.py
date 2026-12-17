@@ -64,6 +64,7 @@ def _key_vendor(spec: str) -> str | None:
     vendor, rest = split_spec(spec)
     if vendor in {
         "local",
+        "local-listen",
         "heuristic",
         "none",
         "fake",

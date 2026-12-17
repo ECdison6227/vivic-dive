@@ -210,8 +210,15 @@ public final class BuddyModel: ObservableObject {
     /// Set the transient single-line status/transcript under the top cloud (`duration == 0` keeps it until replaced/cleared).
     public func setCloudStatus(_ text: String, duration: Double = 2.5) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = clean.lowercased()
+        let hiddenGeneric = ["idle", "listening", "thinking", "working", "done", "paused", "waiting", "acting", "speaking"]
+        if clean.isEmpty || hiddenGeneric.contains(lower) {
+            cloudStatus = ""
+            cloudStatusUntil = nil
+            return
+        }
         cloudStatus = String(clean.prefix(64))
-        if clean.isEmpty || duration <= 0 {
+        if duration <= 0 {
             cloudStatusUntil = nil
         } else {
             cloudStatusUntil = Self.now + duration

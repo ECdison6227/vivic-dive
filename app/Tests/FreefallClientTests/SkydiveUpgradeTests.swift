@@ -70,6 +70,12 @@ struct SkydiveUpgradeTests {
         m.advance(pointer: CGPoint(x: 10, y: 10), now: t0 + 2.5)
         #expect(m.cloudStatus.isEmpty)
 
+        // Generic English state labels stay expressed by the cloud's own eyes, never as a text pill.
+        for generic in ["Listening", "Thinking", "Working", "Done", "Idle"] {
+            m.setCloudStatus(generic, duration: 2.0)
+            #expect(m.cloudStatus.isEmpty, "Expected generic state hidden: \(generic)")
+        }
+
         m.showError("下载失败")
         #expect(m.cloudStatus == "下载失败")
         m.advance(pointer: CGPoint(x: 10, y: 10), now: t0 + 1.0)
