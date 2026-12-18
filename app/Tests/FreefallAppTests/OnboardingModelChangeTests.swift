@@ -142,22 +142,21 @@ import Testing
     state.ensureBrain = { _, _ in }
     state.driveConsent = false
     state.mode = .background
-    let ok = state.saveSimpleConnection(visionURL: "", visionModel: "qwen4-max", visionKey: " shared ",
+    let ok = state.saveSimpleConnection(visionURL: "", visionModel: "", visionKey: nil,
                                         voiceURL: "", voiceKey: nil, voiceProvider: LiveProviders.vivicDive,
-                                        visionMode: .deepSeek)
-    #expect(ok && writes == ["DEEPSEEK_API_KEY"])
-    #expect(state.provider == "DeepSeek" && state.providerSpec == "deepseek:deepseek-flash")
+                                        visionMode: .dashScope, dashScopeKey: " shared ")
+    #expect(ok && writes == ["DASHSCOPE_API_KEY"])
+    #expect(state.provider == "DashScope" && state.providerSpec == "dashscope:qwen4-max")
     #expect(state.driveConsent && state.mode == .drive && state.disclosureAccepted)
     #expect(!state.needsSimpleSetup && state.onboarded)
     #expect(!state.liveVoice && state.liveProvider == LiveProviders.vivicDive)
     let restored = AppState(store: state.defaults)
     restored.keyIsSaved = state.keyIsSaved
-    #expect(restored.providerSpec == "deepseek:deepseek-flash" && !restored.needsSimpleSetup)
-    #expect(restored.brainArguments == ["--stt", "deepseek:asr"])
+    #expect(restored.providerSpec == "dashscope:qwen4-max" && !restored.needsSimpleSetup)
 }
 
 @MainActor
-@Test func gatewayAndDeepSeekKeysReachTheBrainIndependently() {
+@Test func gatewayAndDashScopeKeysReachTheBrainIndependently() {
     let state = onboardingState()
     var stored: [String: String] = [:]
     state.keyIsSaved = { stored[$0] != nil }
@@ -165,14 +164,14 @@ import Testing
     state.brainKeys = { accounts in stored.filter { accounts.contains($0.key) } }
     state.ensureBrain = { _, _ in }
     let ok = state.saveSimpleConnection(visionURL: " https://vision.example.org/v1 ", visionModel: "", visionKey: "vision",
-                                        voiceURL: "", voiceKey: nil, visionMode: .gateway, deepSeekKey: "listen")
+                                        voiceURL: "", voiceKey: nil, visionMode: .gateway, dashScopeKey: "bailian")
     #expect(ok && state.provider == "OpenAI-Compatible" && state.model == "qwen4-max")
     #expect(state.openaiCompatibleBaseURL == "https://vision.example.org/v1")
     let env = BrainLaunch.childEnvironment(base: [:], keys: state.brainKeys(state.keyAccountsForBrain))
     #expect(env["OPENAI_COMPATIBLE_API_KEY"] == "vision")
-    #expect(env["DEEPSEEK_API_KEY"] == "listen")
-    #expect(state.disclosureAccepted && state.shownRecipients.contains("DeepSeek"))
+    #expect(env["DASHSCOPE_API_KEY"] == "bailian")
+    #expect(state.disclosureAccepted && state.shownRecipients.contains("Alibaba Cloud"))
     #expect(!state.needsSimpleSetup)
-    stored["DEEPSEEK_API_KEY"] = nil
-    #expect(!state.needsSimpleSetup)  // text remains available
+    stored["DASHSCOPE_API_KEY"] = nil
+    #expect(state.needsSimpleSetup)  // realtime Bailian key is required
 }

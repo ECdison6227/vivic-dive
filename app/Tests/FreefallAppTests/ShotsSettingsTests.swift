@@ -62,18 +62,22 @@ private final class MemoryDefaults: UserDefaults {
 }
 
 @MainActor
-@Test func deepSeekSetupOnlyNeedsItsOwnKeyAndGatewayCanBeTextOnly() {
+@Test func simpleSetupRequiresBailianKeyAndBrainCredentials() {
     let state = onboardingState()
     state.onboarded = true
-    state.provider = "DeepSeek"
-    state.keyIsSaved = { $0 == "OPENAI_COMPATIBLE_API_KEY" }
-    #expect(AppWindows.reopenWindow(for: state) == "settings")
+    state.provider = "DashScope"
     state.keyIsSaved = { $0 == "DEEPSEEK_API_KEY" }
+    #expect(AppWindows.reopenWindow(for: state) == "settings")
+    state.keyIsSaved = { $0 == "DASHSCOPE_API_KEY" }
     #expect(AppWindows.reopenWindow(for: state) == nil)
+    state.provider = "DeepSeek"
+    #expect(state.needsSimpleSetup)
+    state.keyIsSaved = { $0 == "DASHSCOPE_API_KEY" || $0 == "DEEPSEEK_API_KEY" }
+    #expect(!state.needsSimpleSetup)
     state.provider = "OpenAI-Compatible"
     state.openaiCompatibleBaseURL = "https://vision.example.org/v1"
     #expect(state.needsSimpleSetup)
-    state.keyIsSaved = { $0 == "OPENAI_COMPATIBLE_API_KEY" }
+    state.keyIsSaved = { $0 == "DASHSCOPE_API_KEY" || $0 == "OPENAI_COMPATIBLE_API_KEY" }
     #expect(!state.needsSimpleSetup)
     state.openaiCompatibleBaseURL = "  "
     #expect(state.needsSimpleSetup)

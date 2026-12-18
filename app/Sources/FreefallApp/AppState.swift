@@ -260,7 +260,8 @@ final class AppState: ObservableObject {
     var brainHealth: (Bool) -> Void = { _ in }
     /// The popover's "Download…" on the update note (set by the app delegate).
     var openUpdate: () -> Void = {}
-    static let cloudListenProvider = "deepseek-listen:asr"
+    /// Primary always-on live channel: Alibaba Cloud Bailian Qwen Omni realtime audio+video stream.
+    static let cloudListenProvider = LiveProviders.qwenRealtime
     @Published var cloudListenActive = false
     /// Spoken language, ISO 639-1 ("" = detect).
     @Published var voiceLanguage: String { didSet { defaults.set(voiceLanguage, forKey: "voiceLanguage") } }
@@ -350,14 +351,11 @@ final class AppState: ObservableObject {
     @Published var live = false
     @Published var liveDetail: String?
     @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
-    /// Opt-in Alibaba Cloud Bailian Qwen Omni realtime audio+video mode (v0.9.0).
-    /// Off by default so v0.8.0 DeepSeek listening stays the rock-solid default & fallback.
-    @Published var qwenRealtimeEnabled: Bool { didSet { defaults.set(qwenRealtimeEnabled, forKey: "qwenRealtimeEnabled") } }
-    /// Set when Qwen realtime disconnects mid-session and automatically falls back to DeepSeek ASR.
-    @Published var listenFallbackActive = false
-    var activeListenProvider: String {
-        (qwenRealtimeEnabled && !listenFallbackActive) ? LiveProviders.qwenRealtime : Self.cloudListenProvider
-    }
+    /// Tracks whether we already attempted one silent automatic reconnect after an unexpected drop,
+    /// and when the current connection became ready (only reset after >= 30 s healthy uptime to prevent loops).
+    private var qwenReconnectAttempted = false
+    private var qwenConnectedAt: Date?
+    var activeListenProvider: String { Self.cloudListenProvider }
     /// One line about the brain: who runs it, or what went wrong, in plain words.
     @Published var brainNote: String?
     /// "Use my ChatGPT plan": is the user's Codex CLI there and signed in (category only).
@@ -421,7 +419,7 @@ final class AppState: ObservableObject {
         }
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .drive
         brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
-        let savedProvider = d.string(forKey: "provider") ?? "DeepSeek"
+        let savedProvider = d.string(forKey: "provider") ?? "DashScope"
         provider = savedProvider
         model = d.string(forKey: "model") ?? BrainLaunch.provider(named: savedProvider).defaultModel
         openaiCompatibleBaseURL = d.string(forKey: "openaiCompatibleBaseURL") ?? ""
@@ -444,7 +442,6 @@ final class AppState: ObservableObject {
         privateApp = d.string(forKey: "privateApp") ?? ""
         consent = Disclosure.Consent()
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
-        qwenRealtimeEnabled = d.bool(forKey: "qwenRealtimeEnabled")
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
@@ -484,6 +481,8 @@ final class AppState: ObservableObject {
     var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
 
     /// Override any legacy speech model in the local brain configuration.
+    /// Override any legacy `whisper-local` stt in `~/.config/freefall/config.toml`
+    /// so `voice_stays_local` never blocks the primary Qwen realtime stream.
     var brainArguments: [String] {
         ["--stt", "deepseek:asr"] + BrainLaunch.Voice(language: voiceLanguage).serveArguments
     }
@@ -505,10 +504,7 @@ final class AppState: ObservableObject {
                                           liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
                                           openAIKey: keyIsSaved("OPENAI_API_KEY"), localBaseURL: localBaseURL,
                                           voiceLocal: voiceStaysLocal)
-        if !voiceStaysLocal && keyIsSaved("DEEPSEEK_API_KEY") && !names.contains("DeepSeek") {
-            names.append("DeepSeek")
-        }
-        if !voiceStaysLocal && qwenRealtimeEnabled && !names.contains("Alibaba Cloud") {
+        if !voiceStaysLocal && !names.contains("Alibaba Cloud") {
             names.append("Alibaba Cloud")
         }
         return names
@@ -597,7 +593,7 @@ final class AppState: ObservableObject {
     /// OpenAI's (safety checker) and DeepSeek's (ASR). Only for our own brain.
     var keyAccountsForBrain: [String] {
         BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: LiveProviders.forApp(liveProvider),
-                                     qwenRealtime: qwenRealtimeEnabled)
+                                     qwenRealtime: true)
     }
 
     /// What to say when the app uses a brain it did not start.
@@ -692,8 +688,8 @@ final class AppState: ObservableObject {
         var provider: BrainLaunch.Provider { BrainLaunch.provider(named: rawValue) }
     }
 
-    /// Saves visual brain, optional Qwen realtime fast mode (single-key or hybrid with DeepSeek/gateway),
-    /// DeepSeek ASR fallback key, and optional Vivic Live key.
+    /// Saves primary Alibaba Cloud Bailian realtime key + selected heavy visual brain
+    /// (Qwen 4 Max sharing the same Bailian key, DeepSeek, or custom gateway) + optional Vivic Live.
     func saveSimpleConnection(
         visionURL: String,
         visionModel: String,
@@ -701,9 +697,7 @@ final class AppState: ObservableObject {
         voiceURL: String,
         voiceKey: String?,
         voiceProvider: String? = nil,
-        visionMode: VisionMode = .gateway,
-        deepSeekKey: String? = nil,
-        qwenRealtimeEnabled: Bool = false,
+        visionMode: VisionMode = .dashScope,
         dashScopeKey: String? = nil
     ) -> Bool {
         let cleanVisionURL = visionURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -712,9 +706,8 @@ final class AppState: ObservableObject {
 
         guard let account = visionMode.provider.keyAccount else { return false }
         let keys: [(String, String?)] = [
-            (account, visionKey),
-            ("DEEPSEEK_API_KEY", visionMode == .deepSeek ? nil : deepSeekKey),
-            ("DASHSCOPE_API_KEY", visionMode == .dashScope ? nil : dashScopeKey),
+            ("DASHSCOPE_API_KEY", visionMode == .dashScope ? (dashScopeKey ?? visionKey) : dashScopeKey),
+            (account, visionMode == .dashScope ? nil : visionKey),
             ("VIVIC_VOICE_KEY", voiceKey),
         ]
         for (name, value) in keys {
@@ -728,10 +721,7 @@ final class AppState: ObservableObject {
         if visionMode == .gateway { openaiCompatibleBaseURL = cleanVisionURL }
         vivicVoiceURL = cleanVoiceURL.isEmpty ? "wss://edsionc.top/duplex/v1/realtime" : cleanVoiceURL
         if let voiceProvider { liveProvider = LiveProviders.forApp(voiceProvider) }
-        let realtimeChanged = self.qwenRealtimeEnabled != qwenRealtimeEnabled
-        self.qwenRealtimeEnabled = qwenRealtimeEnabled
-        self.listenFallbackActive = false
-        if realtimeChanged && cloudListenActive { endLive(notify: true) }
+        qwenReconnectAttempted = false
         driveConsent = true
         mode = .drive
         onboarded = true
@@ -746,10 +736,11 @@ final class AppState: ObservableObject {
         return true
     }
 
-    /// True when the user still needs to fill in the Vision URL or API Key.
+    /// True when the required Alibaba Cloud Bailian realtime key or the selected heavy brain config is missing.
     var needsSimpleSetup: Bool {
+        if !keyIsSaved("DASHSCOPE_API_KEY") { return true }
+        if provider == "DashScope" { return false }
         if provider == "DeepSeek" { return !keyIsSaved("DEEPSEEK_API_KEY") }
-        if provider == "DashScope" { return !keyIsSaved("DASHSCOPE_API_KEY") }
         if provider == "OpenAI-Compatible" {
             let urlEmpty = openaiCompatibleBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let keyMissing = !keyIsSaved("OPENAI_COMPATIBLE_API_KEY")
@@ -990,24 +981,21 @@ final class AppState: ObservableObject {
 
     func handleLiveState(_ l: LiveState, startLive: (String) -> Void) {
         let pName = l.provider ?? ""
-        let isListen = pName == Self.cloudListenProvider
-            || pName == "cloud-listen:asr"
-            || pName == LiveProviders.qwenRealtime
+        let isListen = pName == Self.cloudListenProvider || pName.hasPrefix("qwen:")
         // Ignore the previous provider's stop acknowledgement during a switch.
         if live, l.provider != nil, isListen != cloudListenActive { return }
         let errText = l.error?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let err = errText, !err.isEmpty {
-            let canAutoFallback = !l.on
+            let canAutoReconnect = !l.on
                 && live
                 && cloudListenActive
-                && qwenRealtimeEnabled
-                && !listenFallbackActive
-                && pName == LiveProviders.qwenRealtime
-                && keyIsSaved("DEEPSEEK_API_KEY")
-            if canAutoFallback {
-                listenFallbackActive = true
+                && isListen
+                && !qwenReconnectAttempted
+                && keyIsSaved("DASHSCOPE_API_KEY")
+            if canAutoReconnect {
+                qwenReconnectAttempted = true
                 mic.stop()
-                liveDetail = "千问实时已断开，已自动切回 DeepSeek 标准持续监听"
+                liveDetail = "千问实时连接波动，正在自动重连…"
                 startLive(Self.cloudListenProvider)
                 return
             }
@@ -1015,6 +1003,10 @@ final class AppState: ObservableObject {
             if !l.on && live { endLive(notify: false, keepError: true) }
         } else if l.on {
             if cloudListenActive {
+                if let since = qwenConnectedAt, Date().timeIntervalSince(since) >= 30 {
+                    qwenReconnectAttempted = false
+                }
+                qwenConnectedAt = Date()
                 startCloudMic()
             } else if live {
                 liveDetail = "已连接 · 直接说话，随时打断"
@@ -1027,27 +1019,21 @@ final class AppState: ObservableObject {
     func setCloudListen(_ on: Bool) {
         guard on != cloudListenActive else { return }
         guard on else { endLive(notify: true); return }
-        if qwenRealtimeEnabled {
-            guard keyIsSaved("DASHSCOPE_API_KEY") else {
-                liveDetail = "请先在「连接设置」填入阿里云百炼 API Key（用于千问极速实时档）"
-                return
-            }
-        } else {
-            guard keyIsSaved("DEEPSEEK_API_KEY") else {
-                liveDetail = "请先在「连接设置」填入 DeepSeek API Key（用于云端语音识别）"
-                return
-            }
+        guard keyIsSaved("DASHSCOPE_API_KEY") else {
+            liveDetail = "请先在「连接设置」填入阿里云百炼 API Key"
+            return
         }
         guard !voiceStaysLocal else {
-            liveDetail = "当前连接不允许使用云端语音识别"
+            liveDetail = "当前连接不允许使用实时语音流"
             return
         }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         if live { endLive(notify: true) }
-        listenFallbackActive = false
+        qwenReconnectAttempted = false
+        qwenConnectedAt = nil
         cloudListenActive = true
         live = true
-        liveDetail = qwenRealtimeEnabled ? "正在连接千问极速实时流…" : "正在连接 DeepSeek 语音识别…"
+        liveDetail = "正在连接千问实时流…"
         if let session, status == .connected {
             session.startLive(provider: activeListenProvider)
         } else if status != .connecting {
@@ -1072,11 +1058,7 @@ final class AppState: ObservableObject {
             endLive(notify: true, keepError: true)
             return
         }
-        liveDetail = listenFallbackActive
-            ? "千问实时已断开，已自动切回 DeepSeek 标准持续监听"
-            : (qwenRealtimeEnabled
-               ? "千问极速实时聆听中 · 随时说话或喊停"
-               : "DeepSeek 持续聆听中 · 随时喊停或改口")
+        liveDetail = "千问实时聆听中 · 直接说话或喊停"
         overlay.model.set(state: .listening)
         overlay.model.setAura(phase: .listening, intensity: 0.55)
     }
@@ -1148,7 +1130,8 @@ final class AppState: ObservableObject {
         guard live || cloudListenActive else { return }
         live = false
         cloudListenActive = false
-        listenFallbackActive = false
+        qwenReconnectAttempted = false
+        qwenConnectedAt = nil
         if !keepError { liveDetail = nil }
         mic.stop()
         session?.duplexAudio.stop()  // release voice processing before switching to the plain mic

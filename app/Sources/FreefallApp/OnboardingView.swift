@@ -300,7 +300,7 @@ struct OnboardingView: View {
             return grantedCount == 3
                 ? Copy(title: "All allowed", subtitle: "Freefall can see, hear and act. Nothing more to do here.")
                 : Copy(title: "Let Freefall see, hear and act", subtitle: "Allowed ones fold away. Each button opens the right page in System Settings.")
-        case .voice: return Copy(title: "Talk to it", subtitle: "Use DeepSeek for continuous listening or type your requests.")
+        case .voice: return Copy(title: "Talk to it", subtitle: "Use Alibaba Cloud Qwen realtime audio and screen streaming, or type your requests.")
         case .practice: return Copy(title: "Try it safely", subtitle: "Optional. A practice app, right here; nothing on your Mac is touched.")
         }
     }

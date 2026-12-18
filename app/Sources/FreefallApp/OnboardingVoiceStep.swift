@@ -22,9 +22,9 @@ extension OnboardingView {
 
             Text("Speech to text").font(.headline).foregroundStyle(OB.ink)
                 .obLabel("Speech to text").accessibilityAddTraits(.isHeader)
-            Text("DeepSeek transcribes detected speech in the cloud. Enter a DeepSeek API key in Connection Settings or type your requests.")
+            Text("Alibaba Cloud Bailian Qwen streams live voice and screen directly. Enter your Bailian API key in Connection Settings to start.")
                 .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
-                .obLabel("DeepSeek cloud speech to text. You can also type your requests.")
+                .obLabel("Alibaba Cloud Qwen realtime voice and screen. Configure your Bailian key in Connection Settings.")
 
             OBSwitch(title: "Also speak replies", detail: "Off by default. Answers are always written on screen; this reads them out loud too.",
                      isOn: $state.voiceOn, hint: "Turns spoken replies on or off. Answers stay written on screen either way.")

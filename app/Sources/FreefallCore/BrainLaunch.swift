@@ -65,10 +65,9 @@ public enum BrainLaunch {
     /// Every Keychain account the app can store (Settings > Models > API keys).
     public static var keyAccounts: [String] { ["VIVIC_VOICE_KEY"] + providers.compactMap(\.keyAccount) }
 
-    /// The selected visual and Live accounts, OpenAI for safety checks,
-    /// DeepSeek for continuous listening / fallback, and DashScope when Qwen
-    /// realtime or Bailian vision is used.
-    public static func brainKeyAccounts(provider name: String, liveProvider: String, qwenRealtime: Bool = false) -> [String] {
+    /// The selected visual brain and Live accounts, plus DashScope for the
+    /// primary Qwen realtime audio+video stream, and OpenAI for safety checks.
+    public static func brainKeyAccounts(provider name: String, liveProvider: String, qwenRealtime: Bool = true) -> [String] {
         let liveVendor = liveProvider.split(separator: ":").first.map { $0.lowercased() } ?? ""
         let liveKey = ["vivic": "VIVIC_VOICE_KEY", "vivic-live": "VIVIC_VOICE_KEY", "duplex-live": "VIVIC_VOICE_KEY",
                        "deepseek-listen": "DEEPSEEK_API_KEY", "cloud-listen": "DEEPSEEK_API_KEY",
@@ -78,7 +77,7 @@ public enum BrainLaunch {
                        "openai": "OPENAI_API_KEY"][liveVendor]
         var out: [String] = []
         let dashscopeKey: String? = qwenRealtime ? "DASHSCOPE_API_KEY" : nil
-        for a in [provider(named: name).keyAccount, liveKey, dashscopeKey, "OPENAI_API_KEY", "DEEPSEEK_API_KEY"].compactMap({ $0 }) where !out.contains(a) {
+        for a in [provider(named: name).keyAccount, liveKey, dashscopeKey, "OPENAI_API_KEY"].compactMap({ $0 }) where !out.contains(a) {
             out.append(a)
         }
         return out

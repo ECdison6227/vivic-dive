@@ -73,7 +73,7 @@ HANDSHAKE_TIMEOUT_S = 10.0
 QUIET_WAIT_S = 30.0  # longest wait for a pause between turns before a switch
 PENDING_CALL_TTL_S = 60.0
 OMITTED_TOOLS = frozenset({"check"})  # answered by the local decider; misleads here
-DISCONNECTED = "千问实时连接已断开，请重试或在设置中切回标准档"
+DISCONNECTED = "千问实时连接已断开，请点麦克风重连"
 
 
 def realtime_url(base_url: str | None, model: str) -> str:

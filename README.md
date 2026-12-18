@@ -11,12 +11,12 @@
   <a href="https://github.com/ECdison6227/vivic-live"><img src="https://img.shields.io/badge/Optional%20Voice-Vivic%20Live-4FB6F4" alt="Optional Vivic Live"></a>
 </p>
 
-### 核心特性（v0.9.0）
+### 核心特性（v0.9.1）
 
-- **新增「阿里云百炼 · 千问极速实时档」（可选尝鲜，默认保留 v0.8.0 稳定档）**：设置页打开极速实时档后，麦克风与桌面画面直连阿里云 `qwen3.8-omni-flash-realtime`（原生实时听看，无需额外语音识别与合成，默认静音只用屏幕文字和画圈回复，响应更快）；采用「开口与动作后按需发帧 + 每 10 轮或空闲 3 分钟后台无感轮换会话」严控视频 token 成本；重度多步任务自动委派给上方所选视觉大脑（委派期间锁定实时点击防抢鼠标）；连接意外断开且已存 DeepSeek Key 时自动切回标准持续监听。
-- **视觉大脑三选一 + 灵活混搭**：视觉大脑支持 **DeepSeek**（`deepseek-flash`）、**阿里云百炼**（`qwen4-max`，开极速实时档时一把百炼 Key 全包前后台）或 **自定义网关**；也可「千问前台实时听看 + DeepSeek / 自定义网关后台重活与保底」混搭。关闭极速档时完全沿用 v0.8.0 的 DeepSeek 纯云端持续监听（静音不上传，0.39 元/小时）。
+- **极致精简 · 全程阿里云千问实时音视频流**：去掉繁琐的档位切换和独立语音识别，点开麦克风即直连阿里云 `qwen3.8-omni-flash-realtime`（原生听看一体，无需额外 ASR/TTS，默认静音仅用屏幕文字和画圈回复）；采用「开口与动作后按需发帧 + 每 10 轮或空闲 3 分钟后台无感轮换会话」严控视频 token 成本，断线自动静默重连一次；无害点击快速响应，打字/回车/删除/组合键与高危按钮等说完再执行，后台任务运行时锁住实时点击防抢鼠标。
+- **复杂任务大脑自由选（单 Key 全包或混搭 DeepSeek）**：只需填 1 把阿里云百炼 API Key，后台复杂多步任务默认直接复用 **千问 4 Max**（一把 Key 全包）；也可按需切换 **DeepSeek**（`deepseek-flash`）或 **自定义网关** 专职干重活，底部仍保留可选的 Vivic Live 全双工语音通话入口。
 - **中文打开指令与快捷键**：单独说「打开微信」可直接启动应用。「打开微信找小王」「打开蓝牙」等指令会整句交给视觉模型判断。保留微信（`Cmd+F` 搜人先核对再进聊天）、飞书/Slack（`Cmd+K` 快速切换）与系统设置（`Cmd+F` + `Cmd+A`）的 macOS 快捷键批处理。
-- **持续监听，静音不上传**。点一下麦克风就能直接说话，再点一次关闭，不压低音乐音量。电脑只判断声音强弱，检测到的语音片段会发给 DeepSeek 转写，无需下载模型。空闲时自动略过语气词、孤立停词和常见闲聊。任务执行中说话会暂缓点击，前两秒每隔约 0.7 秒检查一次「停下」「别动」等急停词。连按两次 Esc 也能立即停止。
+- **直连实时监听，关麦即停**。点一下麦克风（或按快捷键）即可直接说话，再点一次关闭，不压低系统音乐音量。开麦期间麦克风音频流实时发给阿里云千问，桌面画面在开口与动作完成后按需发送（静音期不盲发截图），无需下载任何本地模型；连按两次 Esc 随时急停。
 - **极简顶部云朵 + 真光标可见滑行**：去掉底部字幕条，仅在菜单栏区域保留顶部 Vivic 云朵（有刘海机型自动贴在刘海右侧）及其下方 2.5 秒自动收起的单行轻提示（鼠标穿透）；任务进行中悬停云朵显示停止图标、点击即停止，空闲点击打开输入框。前台操控模式下，点击及辅助功能 `#N` 按钮均先沿最小急动度微弧平滑滑行系统真光标（短距 0.12 秒起、中长距最慢 0.40 秒，配合 60 Hz 渐细拖尾与双描边点击波纹，用户触碰鼠标瞬间在点击前原子让权），打开应用与快捷键保持直接执行。
 - **macOS 旗舰打磨 + Windows 协议兼容（实验预览）**：旗舰体验面向 macOS 14+（Apple Silicon 独立 `.dmg` 安装包内置 Python 运行环境）；Windows 端保留协议与无头客户端兼容及 CI 测试（未做实机桌面 UI 验收，标记为实验预览）。
 
@@ -34,9 +34,8 @@ open app/build/VivicDive.app    # 点击菜单栏图标：点一下麦克风说�
 
 打开「连接设置」，按需要选一种方式，密钥保存在系统登录钥匙串。
 
-1. **DeepSeek 单 Key 全包（默认稳定档）**。只填 DeepSeek API Key，看屏与听写共用。
-2. **阿里云百炼单 Key 全包（极速实时档）**。视觉大脑选「阿里云百炼」并打开「极速实时档」，只填一把百炼 Key 即可驱动千问实时音视频流 + `qwen3.8-flash` 定位兜底 + `qwen4-max` 重活大脑。
-3. **自由混搭 / 自定义网关**。后台视觉大脑可选 DeepSeek 或自定义网关（填接口地址、模型名和视觉 Key），再按需开启千问极速实时档（填百炼 Key）或保留 DeepSeek 标准听写。
+1. **阿里云百炼一把 Key 全包（推荐默认）**。只填阿里云百炼 API Key，前台实时音视频流（`qwen3.8-omni-flash-realtime`）、视觉定位兜底（`qwen3.8-flash`）与后台复杂任务大脑（`qwen4-max`）全部共用这一把密钥。
+2. **混搭 DeepSeek 或自定义网关**。上方填阿里云百炼 Key 驱动实时听看，下方复杂任务大脑选 **DeepSeek**（填 DeepSeek Key）或 **自定义网关**（填接口地址、模型名和视觉 Key）。
 
 点击「保存并连接」后会开启前台操控（Drive）。点击麦克风或按一次说话快捷键开启持续监听，松开快捷键仍继续听。检测到的背景人声也可能上传并产生费用。想用 [Vivic Live](https://github.com/ECdison6227/vivic-live) 时展开可选通话设置，填语音地址和密钥，选 `vivic-live-dive` 仅文字回复或 `duplex-live-1` 语音播报。
 
@@ -357,7 +356,7 @@ With `run --voice`, Freefall keeps listening if speech-to-text fails or the deci
 
 With `run --voice-file`, the decision model checks whether you were addressing Freefall. If the model gives no answer, Freefall skips that utterance and keeps listening. When the file ends without an accepted request, the command exits with code 3 if transcription or a decision failed, or code 1 for silence or background speech alone.
 
-Vivic Dive uses DeepSeek ASR for continuous listening regardless of the visual provider. The upstream CLI has separate `--stt` options for push to talk. The optional upstream `local-stt` dependencies are excluded from both the DMG and the source installer.
+Vivic Dive uses Alibaba Cloud Qwen Omni Realtime (`qwen3.8-omni-flash-realtime`) for live voice and on-demand screen streaming regardless of the heavy visual brain (Qwen 4 Max, DeepSeek, or custom gateway). The upstream CLI keeps separate `--stt` options for push-to-talk. The optional upstream `local-stt` dependencies are excluded from both the DMG and the source installer.
 
 Keys are read from environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, ...) at call time and never written to disk. Use another variable name with `--key-env anthropic=MY_CLAUDE_KEY`. See `.env.example`.
 
@@ -428,14 +427,14 @@ While Freefall runs, it streams your screen to the model you pick, like other sc
 | What | Whole screen (default) | Private mode (one app) |
 |---|---|---|
 | Screen frames | Every window on the display you use | That app's windows only, the rest black |
-| Voice | Continuous listening sends detected audio to DeepSeek, including a short lead-in. Background speech may also trigger uploads. During tasks, short prefixes are sent to check for stop commands. | Same |
+| Voice | While the microphone is on, audio streams directly to Alibaba Cloud Qwen Realtime (`qwen3.8-omni-flash-realtime`) and screen frames are pushed on speech onset and after actions; turning the microphone off stops streaming immediately. | Same |
 | Accessibility text | The app being acted on; never password fields | That app only; never password fields |
 
 | Who gets it | What | How often |
 |---|---|---|
 | Your visual planner model (DashScope / Alibaba Cloud, OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
-| Live voice model (Vivic Live by default when Live is turned on; or Google Gemini Live / OpenAI Realtime) | With **Vivic Live** (hosted or self-hosted via `VIVIC_VOICE_URL`): microphone audio, compact text status (frontmost app, queue titles, staged file titles), tool call outputs, and staged text items when `hub read` is called (no raw screen pixels). With **Gemini Live / OpenAI Realtime**: voice and screen frames (~1 fps while talking). | While Live is on |
-| DeepSeek ASR | Detected speech, including brief surrounding audio. No screen frames for transcription. | Each utterance and up to two early stop checks per utterance during tasks |
+| Alibaba Cloud Qwen Realtime (primary live mode) | Microphone audio while mic is on, plus compressed screen frames on speech onset and after actions (≤1280×720, ≤180 KB; no frames during silence) | While microphone listening is on |
+| Optional Vivic Live voice call (`VIVIC_VOICE_URL`) | Microphone audio, compact text status (frontmost app, queue titles, staged file titles), tool call outputs (no raw screen pixels) | Only when optional Vivic Live call toggle is turned on |
 | OpenAI, if its key is saved | The action and frame for the safety check | Per click or typed text |
 
 ## Safety

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import FreefallApp
+@testable import FreefallCore
 
 @MainActor
 @Test func missingVivicKeyKeepsCloudListening() {
@@ -22,12 +23,12 @@ import Testing
 @MainActor
 @Test func talkHotkeyReleaseDoesNotStopCloudContinuousListening() {
     let state = onboardingState()
-    state.keyIsSaved = { $0 == "DEEPSEEK_API_KEY" || $0 == "OPENAI_API_KEY" }
+    state.keyIsSaved = { $0 == "DASHSCOPE_API_KEY" || $0 == "OPENAI_API_KEY" }
     state.consent.accept(state.recipients(includeLive: true))
     state.status = .connecting
     state.startListening()
     #expect(state.cloudListenActive && !state.mic.running)  // wait for acknowledgement
-    #expect(AppState.cloudListenProvider == "deepseek-listen:asr")
+    #expect(AppState.cloudListenProvider == LiveProviders.qwenRealtime)
 
     // Releasing the key must keep the listener on even when an OpenAI key exists.
     state.handleTalkKeyUp()
@@ -47,14 +48,14 @@ import Testing
 }
 
 @MainActor
-@Test func missingDeepSeekKeyNeverStartsTheMicOrConnects() {
+@Test func missingDashScopeKeyNeverStartsTheMicOrConnects() {
     let state = onboardingState()
-    state.keyIsSaved = { $0 != "DEEPSEEK_API_KEY" }
+    state.keyIsSaved = { $0 != "DASHSCOPE_API_KEY" }
     var starts = 0
     state.ensureBrain = { _, _ in starts += 1 }
     state.startListening()
     state.handleTalkKeyUp()
-    #expect(state.liveDetail == "请先在「连接设置」填入 DeepSeek API Key（用于云端语音识别）")
+    #expect(state.liveDetail == "请先在「连接设置」填入阿里云百炼 API Key")
     #expect(!state.live && !state.cloudListenActive && !state.mic.running)
     #expect(starts == 0 && state.mic.onChunk == nil)
 }

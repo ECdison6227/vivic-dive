@@ -80,7 +80,7 @@ let expectedLabels: [OnboardingStep: [String]] = [
     .permissions: ["Step 2 of 3: Permissions", "Let Freefall see, hear and act", "Accessibility: ", "Screen Recording: ",
                    "Microphone: ", "Back", "Continue"],
     .voice: ["Step 3 of 3: Voice", "Talk to it", "to start continuous listening", "Speech to text",
-             "DeepSeek cloud speech to text", "Also speak replies", "Reply voice: On this Mac", "Reply voice: OpenAI",
+             "Alibaba Cloud Qwen realtime voice and screen", "Also speak replies", "Reply voice: On this Mac", "Reply voice: OpenAI",
              "Play a test reply", "Skip", "Continue"],
     .practice: ["Practice, optional", "Try it safely", "Show me", "Practice: ", "on your screen", "Mode: Background",
                 "Mode: Guide", "Press Escape twice to stop everything", "asks first", "to open Freefall from any app",

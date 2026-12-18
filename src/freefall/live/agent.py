@@ -493,7 +493,7 @@ class LiveAgent:
         if continuous:
             detail = "持续聆听已开启"
         elif self.realtime_qwen:
-            detail = "千问极速实时已连接"
+            detail = "千问实时已连接"
         else:
             detail = "全双工语音已连接"
         await self.s.emit_aura("listening", intensity=0.55, detail=detail)

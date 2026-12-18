@@ -1818,7 +1818,7 @@ class Session:
             if notify and self.live is None:
                 if disconnected:
                     is_qwen = getattr(agent.backend, "vendor", "") == "qwen"
-                    msg = "千问实时连接已断开，请重试或在设置中切回标准档" if is_qwen else "live session closed"
+                    msg = "千问实时连接已断开，请点麦克风重连" if is_qwen else "live session closed"
                     detail = {"error": msg}
                 else:
                     detail = {}
