@@ -163,12 +163,22 @@ class Found:
         return {"x": self.x, "y": self.y, "label": self.label, "via": self.via, "ms": round(self.ms, 1)}
 
 
+def _named_id(c: dict) -> str:
+    """The element's identifier when it is a name. A bare sequence number
+    ("1", "#12") is not: matched as text it made "1" in Calculator hit the
+    close button whose id is 1."""
+    ident = str(c.get("id") or "").strip()
+    return "" if ident.lstrip("#").isdigit() else ident
+
+
 def candidate_text(c: dict) -> str:
-    return " ".join(str(c.get(k) or "") for k in ("title", "label", "placeholder", "id", "value"))
+    return " ".join(
+        _named_id(c) if k == "id" else str(c.get(k) or "") for k in ("title", "label", "placeholder", "id", "value")
+    )
 
 
 def describe(c: dict) -> str:
-    name = next((c[k] for k in ("title", "label", "placeholder", "id") if c.get(k)), "")
+    name = next((v for v in (c.get("title"), c.get("label"), c.get("placeholder"), _named_id(c)) if v), "")
     return f"{c.get('role', '')} '{name}'".strip()
 
 
@@ -177,8 +187,11 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
     if not target_words:
         s = 0.6 if roles else 0.0
     else:
+        # Numbers match whole: "1" is not the start of "100" or "12".
         hit = sum(
-            1 for w in target_words if w in cw or any(x.startswith(w) or w.startswith(x) for x in cw if len(x) > 2)
+            1
+            for w in target_words
+            if w in cw or (not w.isdigit() and any(x.startswith(w) or w.startswith(x) for x in cw if len(x) > 2))
         )
         s = hit / len(target_words)
     role = c.get("role", "")
@@ -287,11 +300,18 @@ class ProviderGrounder:
 
 AxQuery = Callable[[], Awaitable[list[dict] | None]]
 AX_POLL_S = 0.25
+AX_WAIT_S = 1.5  # default time for a target to show up in the AX tree
 
 
 class Resolver:
     """Tiers: AX fuzzy match (free, ms) -> a choice question over the numbered
-    AX table (Decisions API, text only) -> pixel grounder on the frame."""
+    AX table (Decisions API, text only) -> pixel grounder on the frame.
+
+    `ax_wait_s`: how long `find` keeps re-reading AX for a target that is not
+    there yet. `skip_chooser`: go straight from AX to the grounder (the
+    realtime Qwen tier passes 0.35 s and True: a miss would otherwise wait
+    1.5 s plus up to 6 s for the choice question).
+    """
 
     def __init__(
         self,
@@ -302,13 +322,17 @@ class Resolver:
         max_choices: int = 40,
         *,
         elements: ElementStore | None = None,
+        ax_wait_s: float = AX_WAIT_S,
+        skip_chooser: bool = False,
     ):
         self.ax_query = ax_query
         self.elements = elements
         self.grounder = grounder
         self.frame = frame
-        self.chooser = chooser  # a Decider; None disables the choice tier
+        self.chooser = None if skip_chooser else chooser  # a Decider; None disables the choice tier
         self.max_choices = max_choices
+        self.ax_wait_s = ax_wait_s
+        self.skip_chooser = skip_chooser
         self.stats = {"ax": 0, "ax_choice": 0, "grounder": 0, "miss": 0}
 
     def _found(self, c: dict, via: str, t0: float, score: float) -> Found:
@@ -367,11 +391,11 @@ class Resolver:
         except TimeoutError:
             pass  # The table can be truncated or the client may not push one.
 
-    async def find(self, target: str, *, wait_s: float = 1.5) -> Found | None:
+    async def find(self, target: str, *, wait_s: float | None = None) -> Found | None:
         """AX first (retrying briefly: the element may be about to appear),
-        then the grounder."""
+        then the grounder. `wait_s` defaults to the resolver's `ax_wait_s`."""
         t0 = time.perf_counter()
-        deadline = t0 + wait_s
+        deadline = t0 + (self.ax_wait_s if wait_s is None else wait_s)
         cands: list[dict] | None = None
         while self.ax_query is not None:
             # A table can arrive while the client is answering ax.query.

@@ -2,7 +2,7 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// Vision and continuous listening share one DeepSeek account. Vivic Live is optional.
+/// Visual brain (DeepSeek / Bailian / custom gateway) + opt-in Qwen realtime fast mode + optional Vivic Live.
 struct SettingsView: View {
     @ObservedObject var state: AppState
     var onDone: () -> Void = {}
@@ -13,10 +13,13 @@ struct SettingsView: View {
     @ViewState private var visionMode = AppState.VisionMode.deepSeek
     @ViewState private var deepSeekKey = ""
     @ViewState private var replacingDeepSeekKey = false
+    @ViewState private var dashScopeKey = ""
+    @ViewState private var replacingDashScopeKey = false
     @ViewState private var visionURL = ""
     @ViewState private var visionModel = ""
     @ViewState private var visionKey = ""
     @ViewState private var replacingVisionKey = false
+    @ViewState private var qwenRealtimeEnabled = false
 
     @ViewState private var voiceURL = ""
     @ViewState private var voiceProvider = LiveProviders.vivicDefault
@@ -34,6 +37,7 @@ struct SettingsView: View {
     }
 
     private var hasDeepSeekKey: Bool { state.keyIsSaved("DEEPSEEK_API_KEY") }
+    private var hasDashScopeKey: Bool { state.keyIsSaved("DASHSCOPE_API_KEY") }
     private var hasGatewayKey: Bool { state.keyIsSaved("OPENAI_COMPATIBLE_API_KEY") }
     private var hasVoiceKey: Bool { state.keyIsSaved("VIVIC_VOICE_KEY") }
 
@@ -43,6 +47,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     header
                     visionCard
+                    qwenFastCard
                     recognitionCard
                     voiceCard
                     preferencesCard
@@ -67,6 +72,7 @@ struct SettingsView: View {
             visionMode = AppState.VisionMode(rawValue: state.provider) ?? .deepSeek
             visionURL = state.openaiCompatibleBaseURL
             visionModel = visionMode == .gateway && !state.model.isEmpty ? state.model : AppState.VisionMode.gateway.provider.defaultModel
+            qwenRealtimeEnabled = state.qwenRealtimeEnabled
             voiceURL = state.vivicVoiceURL.isEmpty ? "wss://edsionc.top/duplex/v1/realtime" : state.vivicVoiceURL
             voiceProvider = state.liveProvider
             showOptionalVoice = state.cloudLiveActive
@@ -92,7 +98,7 @@ struct SettingsView: View {
                 Text("Vivic Dive 连接设置")
                     .font(T.title)
                     .foregroundStyle(P.ink)
-                Text("用一把 DeepSeek 密钥看屏和听写，也可单独选择视觉网关。")
+                Text("默认用 DeepSeek 稳定看屏听写，也可开启阿里云千问极速实时档。")
                     .font(T.callout)
                     .foregroundStyle(P.ink2)
             }
@@ -104,20 +110,26 @@ struct SettingsView: View {
 
     private var visionCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("视觉模型（看屏与操作）")
+            Text("视觉大脑（看屏、重活与断线保底）")
                 .font(T.headline)
                 .foregroundStyle(P.ink)
 
-            Picker("视觉模型", selection: $visionMode) {
-                Text("DeepSeek（单 Key 全包）").tag(AppState.VisionMode.deepSeek)
-                Text("自定义网关（如千问）").tag(AppState.VisionMode.gateway)
+            Picker("视觉大脑", selection: $visionMode) {
+                Text("DeepSeek").tag(AppState.VisionMode.deepSeek)
+                Text("阿里云百炼").tag(AppState.VisionMode.dashScope)
+                Text("自定义网关").tag(AppState.VisionMode.gateway)
             }
             .labelsHidden()
             .pickerStyle(.segmented)
 
             if visionMode == .deepSeek {
                 deepSeekField
-                Text("使用 deepseek-flash，已开启精准坐标并关闭思考。")
+                Text("使用 deepseek-flash（已开精准坐标、关思考），可同时用于下方标准语音识别。")
+                    .font(T.caption)
+                    .foregroundStyle(P.ink3)
+            } else if visionMode == .dashScope {
+                dashScopeField
+                Text("使用百炼 qwen4-max 处理复杂多步任务；开启下方极速实时档时一把 Key 全包。")
                     .font(T.caption)
                     .foregroundStyle(P.ink3)
             } else {
@@ -143,6 +155,42 @@ struct SettingsView: View {
         keyField("DeepSeek API Key", saved: hasDeepSeekKey, value: $deepSeekKey, replacing: $replacingDeepSeekKey)
     }
 
+    private var dashScopeField: some View {
+        keyField("阿里云百炼 API Key", saved: hasDashScopeKey, value: $dashScopeKey, replacing: $replacingDashScopeKey)
+    }
+
+    // MARK: - Opt-in Qwen Realtime Fast Mode
+
+    private var qwenFastCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("极速实时档 · 阿里云千问音视频流（尝鲜）", isOn: $qwenRealtimeEnabled)
+                .font(T.headline)
+                .toggleStyle(CanopySwitch())
+
+            if qwenRealtimeEnabled {
+                if visionMode == .dashScope {
+                    Label("已自动复用上方阿里云百炼 Key（一把 Key 全包）", systemImage: "checkmark.circle.fill")
+                        .font(T.callout)
+                        .foregroundStyle(P.landed)
+                } else {
+                    dashScopeField
+                }
+                Text("开启后声音与实时桌面画面直连阿里云千问（无需额外语音识别与合成），复杂任务交给上方大脑，断线且已存 DeepSeek Key 时自动切回标准档。")
+                    .font(T.caption)
+                    .foregroundStyle(P.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("关闭时保持 v0.8.0 标准持续监听；开启后声音与画面直连千问，响应更快（尝鲜）。")
+                    .font(T.caption)
+                    .foregroundStyle(P.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(qwenRealtimeEnabled ? P.canopy.opacity(0.45) : P.hairline, lineWidth: qwenRealtimeEnabled ? 1 : 0.5))
+    }
+
     private func keyField(_ title: String, saved: Bool, value: Binding<String>, replacing: Binding<Bool>) -> some View {
         fieldRow(label: "API Key") {
             if saved && !replacing.wrappedValue {
@@ -164,7 +212,7 @@ struct SettingsView: View {
 
     private var recognitionCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("语音识别（DeepSeek ASR · 纯云端无本地模型）")
+            Text(qwenRealtimeEnabled ? "标准档保底语音（DeepSeek ASR · 可选）" : "语音识别（DeepSeek ASR · 纯云端无本地模型）")
                 .font(T.headline)
                 .foregroundStyle(P.ink)
             if visionMode == .deepSeek {
@@ -174,9 +222,11 @@ struct SettingsView: View {
             } else {
                 deepSeekField
             }
-            Text(visionMode == .gateway
-                 ? "持续监听只将检测到的语音片段发给 DeepSeek。静音不传不花钱，不填也可打字使用。"
-                 : "持续监听只将检测到的语音片段发给 DeepSeek。静音不传不花钱。")
+            Text(qwenRealtimeEnabled
+                 ? "开启千问极速实时档时不会调用此项；仅在关闭极速档或切回标准持续监听时使用。"
+                 : (visionMode != .deepSeek
+                    ? "持续监听只将检测到的语音片段发给 DeepSeek。静音不传不花钱，不填也可打字使用。"
+                    : "持续监听只将检测到的语音片段发给 DeepSeek。静音不传不花钱。"))
                 .font(T.caption)
                 .foregroundStyle(P.ink3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -349,11 +399,32 @@ struct SettingsView: View {
                 return
             }
         }
-        let selectedKey = visionMode == .deepSeek ? deepSeekKey : visionKey
-        let hasSavedKey = visionMode == .deepSeek ? hasDeepSeekKey : hasGatewayKey
+        let selectedKey: String
+        let hasSavedKey: Bool
+        let missingVisionMsg: String
+        switch visionMode {
+        case .deepSeek:
+            selectedKey = deepSeekKey
+            hasSavedKey = hasDeepSeekKey
+            missingVisionMsg = "请先填写 DeepSeek API Key"
+        case .dashScope:
+            selectedKey = dashScopeKey
+            hasSavedKey = hasDashScopeKey
+            missingVisionMsg = "请先填写阿里云百炼 API Key"
+        case .gateway:
+            selectedKey = visionKey
+            hasSavedKey = hasGatewayKey
+            missingVisionMsg = "请先填写视觉模型 API Key"
+        }
         guard hasSavedKey || !selectedKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            errorNote = visionMode == .deepSeek ? "请先填写 DeepSeek API Key" : "请先填写视觉模型 API Key"
+            errorNote = missingVisionMsg
             return
+        }
+        if qwenRealtimeEnabled && visionMode != .dashScope {
+            guard hasDashScopeKey || !dashScopeKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                errorNote = "开启千问极速实时档需填写阿里云百炼 API Key"
+                return
+            }
         }
         let ok = state.saveSimpleConnection(
             visionURL: cleanURL,
@@ -363,12 +434,16 @@ struct SettingsView: View {
             voiceKey: voiceKey.isEmpty ? nil : voiceKey,
             voiceProvider: voiceProvider,
             visionMode: visionMode,
-            deepSeekKey: deepSeekKey
+            deepSeekKey: deepSeekKey,
+            qwenRealtimeEnabled: qwenRealtimeEnabled,
+            dashScopeKey: dashScopeKey
         )
         if ok {
             visionKey = ""
             deepSeekKey = ""
+            dashScopeKey = ""
             replacingDeepSeekKey = false
+            replacingDashScopeKey = false
             voiceKey = ""
             replacingVisionKey = false
             replacingVoiceKey = false

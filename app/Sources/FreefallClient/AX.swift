@@ -15,38 +15,48 @@ public struct AXNode: CustomStringConvertible {
     }
 
     private static let unlockLock = NSLock()
-    private static var unlockedPIDs: Set<pid_t> = []
+    /// pid -> number of unlock attempts (Electron builds its AX tree asynchronously,
+    /// so we allow one retry if the tree was still empty after the first unlock).
+    private static var unlockAttempts: [pid_t: Int] = [:]
+
+    /// Exact Electron / Chromium bundle classifier. Avoids substring false
+    /// positives such as "arc" matching "search" or "ArchiveUtility".
+    public static func isElectronOrWebBundle(_ bundleIdentifier: String) -> Bool {
+        let bundle = bundleIdentifier.lowercased()
+        guard !bundle.isEmpty else { return false }
+        if bundle == "company.thebrowser.browser" || bundle.hasSuffix(".arc") {
+            return true
+        }
+        let tokens = [
+            "electron", "vscode", "cursor", "lark", "feishu",
+            "wechat", "xinweixin", "slack", "discord", "notion",
+            "chrome", "chromium", "msedge", "edgemac", "brave",
+        ]
+        return tokens.contains { bundle.contains($0) }
+    }
 
     /// Enables manual accessibility trees on Electron / Chromium apps (WeChat,
     /// Feishu, VSCode, Slack, Cursor, Chrome, Arc, Edge) without globally setting
     /// AXEnhancedUserInterface on native macOS apps (avoids disturbing window managers).
     private static func unlockRichAccessibility(pid: pid_t, node: AXNode) {
-        let shouldUnlock = unlockLock.withLock { () -> Bool in
-            if unlockedPIDs.contains(pid) { return false }
-            if unlockedPIDs.count > 256 { unlockedPIDs.removeAll() }
-            unlockedPIDs.insert(pid)
-            return true
+        let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""
+        guard Self.isElectronOrWebBundle(bundle) else { return }
+        let attempt: Int? = unlockLock.withLock {
+            if unlockAttempts.count > 256 { unlockAttempts.removeAll() }
+            let count = unlockAttempts[pid] ?? 0
+            if count >= 2 { return nil }
+            unlockAttempts[pid] = count + 1
+            return count + 1
         }
-        guard shouldUnlock else { return }
-        let bundle = (NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "").lowercased()
-        let isElectronOrWeb = bundle.contains("electron")
-            || bundle.contains("vscode")
-            || bundle.contains("cursor")
-            || bundle.contains("lark")
-            || bundle.contains("feishu")
-            || bundle.contains("wechat")
-            || bundle.contains("xinweixin")
-            || bundle.contains("slack")
-            || bundle.contains("discord")
-            || bundle.contains("notion")
-            || bundle.contains("chrome")
-            || bundle.contains("chromium")
-            || bundle.contains("edge")
-            || bundle.contains("brave")
-            || bundle.contains("arc")
-        if isElectronOrWeb {
-            _ = node.set("AXManualAccessibility", kCFBooleanTrue)
+        guard let attempt else { return }
+        // On attempt 2, only re-assert AXManualAccessibility if the window tree is still empty.
+        if attempt == 2 {
+            let hasChildren = (node.attr(kAXWindowsAttribute) as? [AXUIElement])?.first.map {
+                !(AXNode($0).children.isEmpty)
+            } ?? false
+            if hasChildren { return }
         }
+        _ = node.set("AXManualAccessibility", kCFBooleanTrue)
     }
     public static var systemWide: AXNode { AXNode(AXUIElementCreateSystemWide()) }
 

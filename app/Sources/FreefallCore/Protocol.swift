@@ -147,13 +147,19 @@ public struct SessionCreate: Codable, Equatable, Sendable {
 
 // MARK: - Live mode (README: Live mode)
 
-/// Live backends the app may start. Untested ones (the Qwen Omni stub) and
-/// the offline fake stay reachable from `freefall-client` for development only.
+/// Live backends the app may start. The offline fake stays reachable from
+/// `freefall-client` for development only.
 public enum LiveProviders {
     public static let vivicDefault = "vivic:duplex-live-1"
     public static let vivicDive = "vivic:vivic-live-dive"
+    public static let qwenRealtime = "qwen:qwen3.8-omni-flash-realtime"
     public static let appDefault = "vivic:duplex-live-1"
-    public static let appVendors: Set<String> = ["vivic", "vivic-live", "duplex-live", "gemini-live", "gemini", "openai-realtime", "realtime", "openai"]
+    public static let appVendors: Set<String> = [
+        "vivic", "vivic-live", "duplex-live",
+        "qwen", "qwen-omni", "dashscope",
+        "gemini-live", "gemini",
+        "openai-realtime", "realtime", "openai",
+    ]
 
     /// `spec` when the app may use it, else the default.
     public static func forApp(_ spec: String?) -> String {

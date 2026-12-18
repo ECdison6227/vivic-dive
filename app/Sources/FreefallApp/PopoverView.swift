@@ -122,10 +122,10 @@ struct PopoverView: View {
     private var setupCard: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("填一把 DeepSeek 密钥即可看屏和听写")
+                Text("填一把 DeepSeek 或阿里云百炼密钥即可开始")
                     .font(T.label)
                     .foregroundStyle(P.ink)
-                Text("也可用千问看屏，单独设置语音密钥")
+                Text("也可一把百炼密钥全包，或自定义视觉网关")
                     .font(T.caption)
                     .foregroundStyle(P.ink2)
             }
@@ -179,10 +179,10 @@ struct PopoverView: View {
                 .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(micOn ? "关闭持续监听" : "开启 DeepSeek 持续监听")
-            .help("DeepSeek 云端识别语音，静音不上传。再点一次关闭。")
+            .accessibilityLabel(micOn ? "关闭持续监听" : (state.qwenRealtimeEnabled ? "开启千问极速实时监听" : "开启 DeepSeek 持续监听"))
+            .help(state.qwenRealtimeEnabled ? "阿里云千问实时音视频流，开口即动作。再点一次关闭。" : "DeepSeek 云端识别语音，静音不上传。再点一次关闭。")
 
-            TextField(micOn ? (state.liveDetail ?? "正在持续聆听… 随时说话或喊停") : "点左侧麦克风持续聆听，或直接输入任务…", text: $state.draft)
+            TextField(micOn ? (state.liveDetail ?? "正在持续聆听… 随时说话或喊停") : (state.qwenRealtimeEnabled ? "点左侧麦克风开启千问极速实时，或输入任务…" : "点左侧麦克风持续聆听，或直接输入任务…"), text: $state.draft)
                 .textFieldStyle(.plain)
                 .font(T.body)
                 .foregroundStyle(P.ink)
@@ -215,7 +215,7 @@ struct PopoverView: View {
                 Text("云端语音通话（可选 · Vivic Live）")
                     .font(T.label)
                     .foregroundStyle(P.ink)
-                Text(state.liveDetail ?? "麦克风使用 DeepSeek 持续监听，可另开语音通话")
+                Text(state.liveDetail ?? (state.qwenRealtimeEnabled ? "麦克风使用千问极速实时档，可另开语音通话" : "麦克风使用 DeepSeek 持续监听，可另开语音通话"))
                     .font(T.caption)
                     .foregroundStyle(hasLiveErr ? P.cutaway : P.ink2)
                     .lineLimit(2)

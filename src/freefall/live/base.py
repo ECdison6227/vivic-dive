@@ -14,14 +14,18 @@ from typing import Any, AsyncIterator, Protocol, Sequence
 from ..types import Frame, ToolSpec
 
 # $ per 1M tokens, from research/08-pricing.md (paid tier, 2026-12-14).
-# Keys: in_text, in_audio, in_image, out_text, out_audio.
+# Keys: in_text, in_audio, in_image, out_text, out_audio, optional in_video.
+# A model without an `in_video` price bills video tokens at its `in_image`
+# price (DashScope realtime reports the screen stream as video tokens).
 PRICES: dict[str, dict[str, float]] = {
     "vivic-live": dict(in_text=0.0, in_audio=0.0, in_image=0.0, out_text=0.0, out_audio=0.0),
     "duplex-live-1": dict(in_text=0.0, in_audio=0.0, in_image=0.0, out_text=0.0, out_audio=0.0),
     "gemini-4-live": dict(in_text=0.75, in_audio=3.00, in_image=1.00, out_text=4.50, out_audio=12.00),
     "gpt-realtime-2.1": dict(in_text=4.00, in_audio=32.00, in_image=5.00, out_text=24.00, out_audio=64.00),
     "gpt-realtime-2.1-mini": dict(in_text=0.60, in_audio=10.00, in_image=0.80, out_text=2.40, out_audio=20.00),
-    "qwen3.8-omni-flash-realtime": dict(in_text=0.23, in_audio=0.93, in_image=0.23, out_text=0.70, out_audio=1.87),
+    "qwen3.8-omni-flash-realtime": dict(
+        in_text=0.23, in_audio=0.93, in_image=0.23, in_video=0.23, out_text=0.70, out_audio=1.87
+    ),
     # planner and helper models
     "gemini-3.5-flash-lite": dict(in_text=0.30, in_audio=0.30, in_image=0.30, out_text=2.50, out_audio=2.50),
     "gemini-3.1-flash-lite": dict(in_text=0.25, in_audio=0.50, in_image=0.25, out_text=1.50, out_audio=1.50),
@@ -40,6 +44,9 @@ class Usage:
     in_image: int = 0
     out_text: int = 0
     out_audio: int = 0
+    # Screen stream billed as video (DashScope realtime). Kept apart from
+    # still images; priced at in_image when a model has no in_video price.
+    in_video: int = 0
 
     def add(self, other: "Usage") -> None:
         for k in self.__dataclass_fields__:
@@ -49,7 +56,9 @@ class Usage:
         p = PRICES.get(model)
         if p is None:
             return 0.0
-        return sum(getattr(self, k) * p[k] for k in p) / 1e6
+        prices = dict(p)
+        prices.setdefault("in_video", prices.get("in_image", 0.0))
+        return sum(getattr(self, k) * v for k, v in prices.items() if k in self.__dataclass_fields__) / 1e6
 
     def total(self) -> int:
         return sum(getattr(self, k) for k in self.__dataclass_fields__)

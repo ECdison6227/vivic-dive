@@ -1713,21 +1713,40 @@ class Session:
             raise ValueError("live mode is off while voice stays on this Mac")
         backend = agent = None
         try:
-            playback = {"speak": speak} if LIVE_VENDORS.get(split_spec(spec)[0]) == "vivic" else {}
+            vendor_mod = LIVE_VENDORS.get(split_spec(spec)[0])
+            playback = {"speak": speak} if vendor_mod in ("vivic", "qwen") else {}
             backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms, **playback)
             bind = getattr(backend, "bind_session", None)
             if bind is not None:
                 bind(self)
             grounder = None
-            if cfg.grounder:
+            is_qwen_live = vendor_mod == "qwen"
+            grounder_candidates: list[str] = []
+            if is_qwen_live:
+                # For Qwen realtime: use configured grounder if its key is available,
+                # else prefer single-key DashScope fast vision (`dashscope:qwen3.8-flash`),
+                # else fall back to the user's configured visual planner (e.g. DeepSeek/gateway).
+                if cfg.grounder:
+                    g_vendor = split_spec(cfg.grounder)[0]
+                    if g_vendor in ("ollama", "lmstudio", "vllm", "fake") or cfg.api_key(g_vendor):
+                        grounder_candidates.append(cfg.grounder)
+                if cfg.api_key("dashscope"):
+                    grounder_candidates.append("dashscope:qwen3.8-flash")
+                if cfg.provider and cfg.provider not in grounder_candidates:
+                    grounder_candidates.append(cfg.provider)
+            elif cfg.grounder:
+                grounder_candidates.append(cfg.grounder)
+            for g_spec in grounder_candidates:
                 try:
-                    grounder = ProviderGrounder(cfg.grounder, cfg)
+                    grounder = ProviderGrounder(g_spec, cfg)
+                    break
                 except Exception:
                     grounder = None
             ax = self.ax_query if "ax.query" in self.capabilities else None
             decider = get_decider(cfg.decider, cfg)
             elements = self.elements if self.target_app and not self.local else None
-            resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements)
+            resolver_kw = {"ax_wait_s": 0.35, "skip_chooser": True} if is_qwen_live else {}
+            resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, **resolver_kw)
             agent = LiveAgent(self, backend, resolver, decider, speak=speak)
             await agent.start()
             if asyncio.current_task().cancelling() or self.guard_tripped():
@@ -1797,7 +1816,12 @@ class Session:
         finally:
             # A replacement may have started while the old backend was closing.
             if notify and self.live is None:
-                detail = {"error": "live session closed"} if disconnected else {}
+                if disconnected:
+                    is_qwen = getattr(agent.backend, "vendor", "") == "qwen"
+                    msg = "千问实时连接已断开，请重试或在设置中切回标准档" if is_qwen else "live session closed"
+                    detail = {"error": msg}
+                else:
+                    detail = {}
                 await self.emit("live.state", on=False, provider=agent.backend.name, **detail)
 
     async def ax_query(self):

@@ -51,7 +51,7 @@ public enum BrainLaunch {
         Provider(name: "DeepSeek", vendor: "deepseek", keyAccount: "DEEPSEEK_API_KEY",
                  defaultModel: "deepseek-flash", keyHint: "platform.deepseek.com/api_keys"),
         Provider(name: "DashScope", vendor: "dashscope", keyAccount: "DASHSCOPE_API_KEY",
-                 defaultModel: "qwen3-vl-plus", keyHint: "Alibaba Cloud Bailian / DashScope API key"),
+                 defaultModel: "qwen4-max", keyHint: "Alibaba Cloud Bailian / DashScope API key"),
         Provider(name: "OpenAI-Compatible", vendor: "openai-compatible", keyAccount: "OPENAI_COMPATIBLE_API_KEY",
                  defaultModel: "qwen4-max", keyHint: "Custom OpenAI-compatible gateway URL + API key"),
         Provider(name: "Local", vendor: "ollama", keyAccount: nil,
@@ -65,17 +65,20 @@ public enum BrainLaunch {
     /// Every Keychain account the app can store (Settings > Models > API keys).
     public static var keyAccounts: [String] { ["VIVIC_VOICE_KEY"] + providers.compactMap(\.keyAccount) }
 
-    /// The selected visual and Live accounts, OpenAI for safety checks and
-    /// DeepSeek for continuous listening, even with a custom visual gateway.
-    public static func brainKeyAccounts(provider name: String, liveProvider: String) -> [String] {
+    /// The selected visual and Live accounts, OpenAI for safety checks,
+    /// DeepSeek for continuous listening / fallback, and DashScope when Qwen
+    /// realtime or Bailian vision is used.
+    public static func brainKeyAccounts(provider name: String, liveProvider: String, qwenRealtime: Bool = false) -> [String] {
         let liveVendor = liveProvider.split(separator: ":").first.map { $0.lowercased() } ?? ""
         let liveKey = ["vivic": "VIVIC_VOICE_KEY", "vivic-live": "VIVIC_VOICE_KEY", "duplex-live": "VIVIC_VOICE_KEY",
                        "deepseek-listen": "DEEPSEEK_API_KEY", "cloud-listen": "DEEPSEEK_API_KEY",
+                       "qwen": "DASHSCOPE_API_KEY", "qwen-omni": "DASHSCOPE_API_KEY", "dashscope": "DASHSCOPE_API_KEY",
                        "gemini-live": "GEMINI_API_KEY", "gemini": "GEMINI_API_KEY",
                        "openai-realtime": "OPENAI_API_KEY", "realtime": "OPENAI_API_KEY",
                        "openai": "OPENAI_API_KEY"][liveVendor]
         var out: [String] = []
-        for a in [provider(named: name).keyAccount, liveKey, "OPENAI_API_KEY", "DEEPSEEK_API_KEY"].compactMap({ $0 }) where !out.contains(a) {
+        let dashscopeKey: String? = qwenRealtime ? "DASHSCOPE_API_KEY" : nil
+        for a in [provider(named: name).keyAccount, liveKey, dashscopeKey, "OPENAI_API_KEY", "DEEPSEEK_API_KEY"].compactMap({ $0 }) where !out.contains(a) {
             out.append(a)
         }
         return out

@@ -33,9 +33,9 @@ import Testing
         #expect(try !env.encoded().contains("\"title\""))  // nil fields are omitted
     }
 
-    @Test func appNeverStartsTheQwenStubOrTheFake() {
-        #expect(LiveProviders.forApp("qwen:qwen3.8-omni-flash-realtime") == LiveProviders.appDefault)
-        #expect(LiveProviders.forApp("dashscope:x") == LiveProviders.appDefault)
+    @Test func appAllowsQwenRealtimeAndNeverStartsFake() {
+        #expect(LiveProviders.forApp("qwen:qwen3.8-omni-flash-realtime") == "qwen:qwen3.8-omni-flash-realtime")
+        #expect(LiveProviders.forApp("dashscope:qwen3.8-omni-flash-realtime") == "dashscope:qwen3.8-omni-flash-realtime")
         #expect(LiveProviders.forApp("fake:fixture") == LiveProviders.appDefault)
         #expect(LiveProviders.forApp(nil) == LiveProviders.appDefault)
         #expect(LiveProviders.forApp("openai-realtime:gpt-realtime-2.1") == "openai-realtime:gpt-realtime-2.1")

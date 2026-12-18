@@ -105,6 +105,38 @@ TOOLS = [
     ),
 ]
 
+# 极速实时档 (Qwen Omni realtime): a silent, bilingual prompt. Replies go on
+# screen (say / draw), never as filler; long jobs go to the planner.
+_MOD = "ctrl" if sys.platform == "win32" else "cmd"
+QWEN_LIVE_PROMPT = f"""你是 Vivic Dive 的极速实时助手，运行在用户的{"Windows 电脑" if sys.platform == "win32" else " Mac "}上。你实时听用户说话，用户开口时和每次工具执行后都会收到最新的屏幕画面。
+You are Vivic Dive's realtime assistant on the user's {"Windows PC" if sys.platform == "win32" else "Mac"}. You hear the user live and get the newest screen when they start talking and after every tool result.
+
+规则 / Rules:
+- 静默执行：不出声，不说「好的」「明白」「我来帮你」这类开场白，不复述用户的话，屏幕变化就是反馈。要告诉用户的话只用 say，教路只用 draw。Work silently: no filler ("OK", "Sure"), never restate the request.
+- 请求一清楚就调用 act，哪怕用户还没说完；无害操作不用请示。Act as soon as the request is clear.
+- @"目标" 必须照抄屏幕上的原文（大小写、标点、中英文都不改），并写明控件类型：输入框、搜索框、按钮、链接、标签页、菜单项，例如 @"搜索 输入框"、@"发送 按钮"、@"Search field"。看不到文字就写位置（@"左上角第一个按钮"），绝不写像素坐标。Copy on-screen text verbatim and name the control type; never write pixel coordinates.
+- 填搜索框：click @"…搜索框"，type "要搜的原文"，再 press enter。To search: click the field, type the text, press enter.
+- type 只写用户要输入的完整原文，不加解释；用户还在说要输入的内容时先等他说完。Type exactly the user's words, complete.
+- 复杂多步、跨应用或需要反复看屏的任务，用 task(op="delegate", text="完整的中文任务描述") 交给后台规划器，之后只用 say 或 draw 回应；后台任务在跑时不要调用 act，要停下就用 task(op="stop")。Delegate multi-step or multi-app jobs; while one runs, use only say, draw or task stop.
+- 用户问屏幕上写了什么或是什么意思：用 say 写一两句简短答案。Answer questions about the screen with say.
+- 用户问在哪里、怎么操作：用 draw 圈出位置（circle @"目标" 30，或 step 1 @"目标" "在这里输入"），不要替他点。Teach with draw, do not click.
+- 工具失败就换个更准的描述重试一次，或用 say 简短说明。用户改口以最新说法为准。逐个字母拼读（"J E V"）就是那个词。
+
+工具 / Tools:
+- act(lines): 一行一条命令 click @"目标" | double @"目标" | scroll @"目标" 0 5 | type "文字" | press enter | press {_MOD}+a | wait 300
+- find(target): 找到一个元素，返回 t1 这样的引用，可在 act 里写 @t1
+- say(text): 在屏幕上显示一两句简短文字
+- draw(lines): circle @"目标" 30 | step 1 @"目标" "在这里输入" | label @"目标" "就是这个" | arrow 40 40 @"目标" | answer "详细文字答案" | clear
+- task(op, text): delegate 交给后台规划器 | add 记下待办 | status 查看任务 | stop 停止后台任务"""
+
+# `check` is answered by the local decider and misleads a realtime model.
+QWEN_TOOLS = [t for t in TOOLS if t.name != "check"]
+
+# Refusal for `act` while a delegated planner job owns the mouse.
+DELEGATE_BUSY = "后台任务正在执行，请仅用 say/draw/task(stop)"
+# Refusal for `type` while the user is still talking (the text may be incomplete).
+TYPE_WHILE_SPEAKING = "用户还在说话，要输入的文字可能不完整：等用户说完再 type 完整原文"
+
 # Full-duplex voice front-end prompt & high-level orchestrator tools for Vivic Live
 # (text-first full-duplex voice paired with local Vision/AX/Queue/Hub orchestrator).
 VIVIC_LIVE_PROMPT = f"""你是「Vivic Dive」，运行在用户 {"Windows 电脑" if sys.platform == "win32" else "Mac"} 上的全双工实时语音电脑助手。
@@ -327,6 +359,61 @@ def act_failed(status: str) -> bool:
     return outcome.startswith(_ACT_FAIL)
 
 
+_SPEECH_HOLD_PRESS_KEYS = frozenset({"enter", "return", "kp_enter", "backspace", "delete", "forwarddelete"})
+_SPEECH_HOLD_RISKY_TARGETS = (
+    "发送",
+    "提交",
+    "发布",
+    "发表",
+    "删除",
+    "清空",
+    "移除",
+    "支付",
+    "付款",
+    "转账",
+    "确认",
+    "确定",
+    "同意",
+    "保存",
+    "退出",
+    "注销",
+    "购买",
+    "下单",
+    "send",
+    "submit",
+    "post",
+    "publish",
+    "delete",
+    "remove",
+    "trash",
+    "pay",
+    "buy",
+    "checkout",
+    "confirm",
+    "purchase",
+    "transfer",
+)
+
+
+def _needs_speech_end(line: str) -> bool:
+    """True when an action must wait until the user finishes speaking (Qwen realtime):
+    typing text, submitting/deleting/combo key presses, or clicking risky targets."""
+    raw = line.strip()
+    m = _VERB.match(raw)
+    verb = VERB_ALIASES.get(m.group(1).lower(), m.group(1).lower()) if m else ""
+    if verb == "type":
+        return True
+    if verb == "press":
+        rest = raw[m.end() :].strip().lower() if m else ""
+        if "+" in rest or any(k in _SPEECH_HOLD_PRESS_KEYS for k in rest.split()):
+            return True
+    if verb in POINTER:
+        low = raw.lower()
+        if any(tok in low for tok in _SPEECH_HOLD_RISKY_TARGETS):
+            return True
+    return False
+
+
 class LiveAgent:
     def __init__(
         self,
@@ -375,12 +462,23 @@ class LiveAgent:
         self._claimed_fast_at: float = -100.0
         self._claimed_fast_text: str = ""
         self._claimed_fast_task_id: int | None = None
+        # Task id of the planner job a `task delegate` started, while it runs.
+        self._delegate_id: int | None = None
+        self.user_speaking = False
 
     # ---------------------------------------------------------------- lifecycle
+    @property
+    def realtime_qwen(self) -> bool:
+        return getattr(getattr(self, "backend", None), "vendor", "") == "qwen"
+
     async def start(self) -> None:
         orchestrated = bool(getattr(self.backend, "is_orchestrated_voice", False))
-        prompt = VIVIC_LIVE_PROMPT if orchestrated else LIVE_PROMPT
-        tools = VIVIC_TOOLS if orchestrated else TOOLS
+        if orchestrated:
+            prompt, tools = VIVIC_LIVE_PROMPT, VIVIC_TOOLS
+        elif self.realtime_qwen:
+            prompt, tools = QWEN_LIVE_PROMPT, QWEN_TOOLS
+        else:
+            prompt, tools = LIVE_PROMPT, TOOLS
         await self.backend.connect(prompt, tools)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
@@ -392,9 +490,13 @@ class LiveAgent:
         else:
             self.loops.append(asyncio.create_task(self._context_sync()))
         continuous = bool(getattr(self.backend, "routes_locally", False))
-        await self.s.emit_aura(
-            "listening", intensity=0.55, detail="持续聆听已开启" if continuous else "全双工语音已连接"
-        )
+        if continuous:
+            detail = "持续聆听已开启"
+        elif self.realtime_qwen:
+            detail = "千问极速实时已连接"
+        else:
+            detail = "全双工语音已连接"
+        await self.s.emit_aura("listening", intensity=0.55, detail=detail)
 
     async def _context_sync(self) -> None:
         """For text-first full-duplex voice backends (Vivic Live), push a compact
@@ -679,6 +781,7 @@ class LiveAgent:
             if self.speak and (run_id is None or s.ledger.should_forward_audio(run_id)):
                 await s.emit_media(3, ev.audio)
         elif ev.kind == "activity":
+            self.user_speaking = bool(ev.active)
             self.metrics.speech_events.append((s.clock.now(), ev.active))
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
             if ev.active:
@@ -811,6 +914,11 @@ class LiveAgent:
         )
         return {"ok": True, "found": True, "ref": self._ref(f), "label": f.label, "via": f.via}
 
+    @staticmethod
+    def _verb(line: str) -> str:
+        m = _VERB.match(line or "")
+        return VERB_ALIASES.get(m.group(1).lower(), m.group(1).lower()) if m else ""
+
     async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
         m_verb = _VERB.match(line)
@@ -858,11 +966,36 @@ class LiveAgent:
                     return None, f'{line!r}: use @"description" or a find ref, not raw coordinates'
         return resolved, None
 
+    def delegating(self) -> bool:
+        """True while the planner job this agent delegated still owns the turn."""
+        tid = getattr(self, "_delegate_id", None)
+        if tid is None:
+            return False
+        s = self.s
+        running = s.job is not None and not s.job.done() and s.current == tid
+        if not running:
+            self._delegate_id = None
+        return running
+
     async def tool_act(self, lines: list[str] | str = ()) -> dict:
         if isinstance(lines, str):
             lines = [l for l in lines.splitlines() if l.strip()]
         if not lines:
             return {"ok": False, "error": "no lines"}
+        # Two brains, one mouse: the planner acts on fresh frames, the live
+        # model may still be looking at an old one.
+        if self.delegating():
+            return {"ok": False, "error": DELEGATE_BUSY}
+        # Speaking while acting (Qwen realtime only): harmless clicks/opens may
+        # run mid-sentence, while typing, Enter/Delete/combos, and risky targets
+        # (send/submit/delete/pay/confirm) wait until the user finishes speaking.
+        # Every line still passes the full safety gate and confirmation dialog.
+        if self.realtime_qwen and getattr(self, "user_speaking", False) and any(_needs_speech_end(l) for l in lines):
+            has_type = any(self._verb(l) == "type" for l in lines)
+            return {
+                "ok": False,
+                "error": TYPE_WHILE_SPEAKING if has_type else "用户还在说话，高危或提交类操作需等说完再执行",
+            }
         done: list[str] = []
         async with self.act_lock:
             # One turn for the whole batch: a typed request, an instant
@@ -944,6 +1077,8 @@ class LiveAgent:
                 t = await s.start(text, user=False)
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
+            if s.current == t["task_id"] and s.job is not None and not s.job.done():
+                self._delegate_id = t["task_id"]
             watcher = asyncio.create_task(self._watch_delegate(t["task_id"]))
             self.tasks.add(watcher)
             watcher.add_done_callback(self.tasks.discard)
@@ -958,6 +1093,7 @@ class LiveAgent:
             await s.publish_tasks()
             return {"ok": True, "task_id": t.id}
         if op == "stop":
+            self._delegate_id = None
             await s.stop()
             return {"ok": True}
         return {"ok": True, "tasks": [s.describe(t) for t in s.tasks.recent(8)]}
@@ -966,6 +1102,8 @@ class LiveAgent:
         job = self.s.job
         if job is not None:
             await asyncio.gather(job, return_exceptions=True)
+        if self._delegate_id == task_id:
+            self._delegate_id = None
         d = self.s.describe(self.s.tasks.get(task_id))
         note = (d.get("notes") or [""])[-1]
         await self.backend.send_text(f"[Freefall note] Delegated task #{task_id} ended ({d['state']}): {note}"[:500])
