@@ -10,7 +10,7 @@ import Testing
         #expect(BrainLaunch.spec(provider: "Local", model: "llava") == "ollama:llava")
         #expect(BrainLaunch.spec(provider: "Demo", model: "") == "fake:demo")
         #expect(BrainLaunch.spec(provider: "openai", model: "gpt-6-luna") == "openai:gpt-6-luna")
-        #expect(BrainLaunch.keyAccounts == ["VIVIC_VOICE_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
+        #expect(BrainLaunch.keyAccounts == ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
                                             "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "OPENAI_COMPATIBLE_API_KEY"])
         #expect(BrainLaunch.spec(provider: "DashScope", model: "") == "dashscope:qwen4-max")
         #expect(BrainLaunch.spec(provider: "OpenAI-Compatible", model: "") == "openai-compatible:qwen4-max")
@@ -21,23 +21,26 @@ import Testing
     @Test func brainGetsTheSelectedProvidersKeyNotEveryKey() {
         #expect(BrainLaunch.brainKeyAccounts(provider: "OpenRouter", liveProvider: "gemini-live:gemini-4-live")
             == ["OPENROUTER_API_KEY", "GEMINI_API_KEY", "DASHSCOPE_API_KEY", "OPENAI_API_KEY"])
-        #expect(BrainLaunch.brainKeyAccounts(provider: "OpenRouter", liveProvider: "vivic:duplex-live-1")
-            == ["OPENROUTER_API_KEY", "VIVIC_VOICE_KEY", "DASHSCOPE_API_KEY", "OPENAI_API_KEY"])
+        #expect(BrainLaunch.brainKeyAccounts(provider: "OpenAI-Compatible", liveProvider: "qwen:qwen3.8-omni-flash-realtime")
+            == ["OPENAI_COMPATIBLE_API_KEY", "DASHSCOPE_API_KEY", "OPENAI_API_KEY"])
         #expect(BrainLaunch.brainKeyAccounts(provider: "Anthropic", liveProvider: "openai-realtime:gpt-realtime")
             == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DASHSCOPE_API_KEY"])
         #expect(BrainLaunch.brainKeyAccounts(provider: "Demo", liveProvider: "gemini-live:x") == ["GEMINI_API_KEY", "DASHSCOPE_API_KEY", "OPENAI_API_KEY"])
         #expect(!BrainLaunch.brainKeyAccounts(provider: "OpenAI", liveProvider: "openai:x").contains("OPENROUTER_API_KEY"))
-        #expect(!BrainLaunch.brainKeyAccounts(provider: "OpenAI", liveProvider: "openai-realtime:x").contains("VIVIC_VOICE_KEY"))
+        #expect(!BrainLaunch.keyAccounts.contains("VIVIC_VOICE_KEY"))
     }
 
     @Test func dashScopeIsAlwaysAvailableToTheRealtimeListenerAndNeverDuplicated() {
-        for live in ["qwen:qwen3.8-omni-flash-realtime", "vivic:vivic-live-dive", "vivic:duplex-live-1"] {
+        for live in ["qwen:qwen3.8-omni-flash-realtime", "dashscope:qwen3.8-omni-flash-realtime"] {
             let shared = BrainLaunch.brainKeyAccounts(provider: "DashScope", liveProvider: live)
             #expect(shared.filter { $0 == "DASHSCOPE_API_KEY" }.count == 1)
             #expect(!shared.contains("OPENAI_COMPATIBLE_API_KEY"))
             let hybrid = BrainLaunch.brainKeyAccounts(provider: "DeepSeek", liveProvider: live)
             #expect(hybrid.contains("DEEPSEEK_API_KEY"))
             #expect(hybrid.filter { $0 == "DASHSCOPE_API_KEY" }.count == 1)
+            let gateway = BrainLaunch.brainKeyAccounts(provider: "OpenAI-Compatible", liveProvider: live)
+            #expect(gateway.contains("OPENAI_COMPATIBLE_API_KEY"))
+            #expect(gateway.filter { $0 == "DASHSCOPE_API_KEY" }.count == 1)
         }
     }
 

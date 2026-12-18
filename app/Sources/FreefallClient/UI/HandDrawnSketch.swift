@@ -215,7 +215,7 @@ public struct PresenceDotView: View {
     @ViewBuilder
     private func cloudEye(blinking: Bool) -> some View {
         if phase == .speaking {
-            // Happy soft curved smiling eyes while Vivic Live speaks
+            // Happy soft curved smiling eyes while Vivic Dive speaks
             Path { p in
                 p.move(to: CGPoint(x: 0, y: 3.0))
                 p.addQuadCurve(to: CGPoint(x: 4.0, y: 3.0), control: CGPoint(x: 2.0, y: 0.2))

@@ -155,7 +155,7 @@ enum Shots {
         let t4 = TaskRecord(id: "5", title: "Book Thursday 3 pm with Sam", state: "stopped", started: now.addingTimeInterval(-90000), ended: now.addingTimeInterval(-89991), mode: "background")
         s.tasks = [current, t1, t2, t3, t4]
         s.live = true
-        s.liveDetail = "Vivic Live 全双工 · 待命中"
+        s.liveDetail = "千问实时聆听中 · 直接说话或喊停"
         s.liveQueueSeq = 7
         s.liveQueueItems = [
             LiveQueueItem(id: 1, title: "把 3 张照片发到设计评审群", status: "active", priority: "urgent",
@@ -176,7 +176,7 @@ enum Shots {
         s.syncMarginTasksToOverlay()
         s.latestLiveCard = LiveCardEvent(
             card_id: "c1",
-            title: "Vivic Live 实时卡片",
+            title: "Vivic Dive 实时卡片",
             icon: "sparkles",
             blocks: [["type": .string("text"), "text": .string("已为你暂存 3 份待发照片并加入实时队列，随时说「停」可取消。")]]
         )

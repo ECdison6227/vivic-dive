@@ -4,31 +4,44 @@ import Testing
 @testable import FreefallClient
 @testable import FreefallCore
 
-@Suite("Qwen Realtime Only v0.9.1")
+@Suite("Qwen Realtime Only v0.9.2")
 struct QwenRealtimeTests {
-    @Test("LiveProviders allows qwen realtime vendors and defines canonical spec")
+    @Test("LiveProviders allows qwen realtime vendors, removes vivic live, and defaults to qwen realtime")
     func liveProvidersAllowQwen() {
         #expect(LiveProviders.qwenRealtime == "qwen:qwen3.8-omni-flash-realtime")
+        #expect(LiveProviders.appDefault == LiveProviders.qwenRealtime)
         #expect(LiveProviders.appVendors.contains("qwen"))
         #expect(LiveProviders.appVendors.contains("qwen-omni"))
         #expect(LiveProviders.appVendors.contains("dashscope"))
+        #expect(!LiveProviders.appVendors.contains("vivic"))
+        #expect(!LiveProviders.appVendors.contains("vivic-live"))
+        #expect(!LiveProviders.appVendors.contains("duplex-live"))
         #expect(LiveProviders.forApp(LiveProviders.qwenRealtime) == LiveProviders.qwenRealtime)
+        #expect(LiveProviders.forApp("vivic:duplex-live-1") == LiveProviders.qwenRealtime)
     }
 
     @Test("BrainLaunch supplies DASHSCOPE_API_KEY for primary Qwen realtime alongside selected heavy brain")
     func brainKeyAccountsPreserveDeepSeekAndDashScope() {
         let hybrid = BrainLaunch.brainKeyAccounts(
             provider: "DeepSeek",
-            liveProvider: LiveProviders.vivicDefault
+            liveProvider: LiveProviders.qwenRealtime
         )
         #expect(hybrid.contains("DEEPSEEK_API_KEY"))
         #expect(hybrid.contains("DASHSCOPE_API_KEY"))
+
+        let gateway = BrainLaunch.brainKeyAccounts(
+            provider: "OpenAI-Compatible",
+            liveProvider: LiveProviders.qwenRealtime
+        )
+        #expect(gateway.contains("OPENAI_COMPATIBLE_API_KEY"))
+        #expect(gateway.contains("DASHSCOPE_API_KEY"))
 
         let singleKey = BrainLaunch.brainKeyAccounts(
             provider: "DashScope",
             liveProvider: LiveProviders.qwenRealtime
         )
         #expect(singleKey.contains("DASHSCOPE_API_KEY"))
+        #expect(!BrainLaunch.keyAccounts.contains("VIVIC_VOICE_KEY"))
         #expect(BrainLaunch.provider(named: "DashScope").defaultModel == "qwen4-max")
     }
 
@@ -66,8 +79,6 @@ struct QwenRealtimeTests {
             visionURL: "",
             visionModel: "",
             visionKey: nil,
-            voiceURL: "",
-            voiceKey: nil,
             visionMode: .dashScope,
             dashScopeKey: "bailian-only-key"
         )
@@ -83,8 +94,6 @@ struct QwenRealtimeTests {
             visionURL: "",
             visionModel: "",
             visionKey: "ds-test-key",
-            voiceURL: "",
-            voiceKey: nil,
             visionMode: .deepSeek,
             dashScopeKey: "bailian-only-key"
         )
@@ -97,6 +106,23 @@ struct QwenRealtimeTests {
         #expect(state.recipients(includeLive: false).contains("DeepSeek"))
         #expect(state.keyAccountsForBrain.contains("DASHSCOPE_API_KEY"))
         #expect(state.keyAccountsForBrain.contains("DEEPSEEK_API_KEY"))
+
+        // Custom Gateway mode: Qwen realtime front-end + OpenAI-Compatible heavy brain
+        let okGateway = state.saveSimpleConnection(
+            visionURL: "https://gateway.example.org/v1",
+            visionModel: "custom-vision-v1",
+            visionKey: "gw-test-key",
+            visionMode: .gateway,
+            dashScopeKey: "bailian-only-key"
+        )
+        #expect(okGateway)
+        #expect(state.provider == "OpenAI-Compatible")
+        #expect(state.model == "custom-vision-v1")
+        #expect(state.openaiCompatibleBaseURL == "https://gateway.example.org/v1")
+        #expect(savedKeys["OPENAI_COMPATIBLE_API_KEY"] == "gw-test-key")
+        #expect(state.keyAccountsForBrain.contains("OPENAI_COMPATIBLE_API_KEY"))
+        #expect(state.keyAccountsForBrain.contains("DASHSCOPE_API_KEY"))
+        #expect(!state.needsSimpleSetup)
     }
 
     @MainActor

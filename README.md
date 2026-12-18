@@ -8,13 +8,12 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-black?logo=apple" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/Windows-Experimental%20Protocol-999999" alt="Windows Experimental Protocol">
-  <a href="https://github.com/ECdison6227/vivic-live"><img src="https://img.shields.io/badge/Optional%20Voice-Vivic%20Live-4FB6F4" alt="Optional Vivic Live"></a>
 </p>
 
-### 核心特性（v0.9.1）
+### 核心特性（v0.9.2）
 
-- **极致精简 · 全程阿里云千问实时音视频流**：去掉繁琐的档位切换和独立语音识别，点开麦克风即直连阿里云 `qwen3.8-omni-flash-realtime`（原生听看一体，无需额外 ASR/TTS，默认静音仅用屏幕文字和画圈回复）；采用「开口与动作后按需发帧 + 每 10 轮或空闲 3 分钟后台无感轮换会话」严控视频 token 成本，断线自动静默重连一次；无害点击快速响应，打字/回车/删除/组合键与高危按钮等说完再执行，后台任务运行时锁住实时点击防抢鼠标。
-- **复杂任务大脑自由选（单 Key 全包或混搭 DeepSeek）**：只需填 1 把阿里云百炼 API Key，后台复杂多步任务默认直接复用 **千问 4 Max**（一把 Key 全包）；也可按需切换 **DeepSeek**（`deepseek-flash`）或 **自定义网关** 专职干重活，底部仍保留可选的 Vivic Live 全双工语音通话入口。
+- **极致精简 · 全程阿里云千问实时音视频流**：去掉繁琐的档位切换、独立语音识别与多余语音通话入口，点开麦克风即直连阿里云 `qwen3.8-omni-flash-realtime`（原生听看一体，无需额外 ASR/TTS，默认静音仅用屏幕文字和画圈回复）；采用「开口与动作后按需发帧 + 每 10 轮或空闲 3 分钟后台无感轮换会话」严控视频 token 成本，断线自动静默重连一次；无害点击快速响应，打字/回车/删除/组合键与高危按钮等说完再执行，后台任务运行时锁住实时点击防抢鼠标。
+- **复杂任务大脑三选一（单 Key 全包、混搭 DeepSeek 或自定义网关）**：只需填 1 把阿里云百炼 API Key，后台复杂多步任务默认直接复用 **千问 4 Max**（一把 Key 全包）；也可按需切换 **DeepSeek**（`deepseek-flash`）或 **自定义网关**（任意 OpenAI-Compatible 接口）专职干重活。
 - **中文打开指令与快捷键**：单独说「打开微信」可直接启动应用。「打开微信找小王」「打开蓝牙」等指令会整句交给视觉模型判断。保留微信（`Cmd+F` 搜人先核对再进聊天）、飞书/Slack（`Cmd+K` 快速切换）与系统设置（`Cmd+F` + `Cmd+A`）的 macOS 快捷键批处理。
 - **直连实时监听，关麦即停**。点一下麦克风（或按快捷键）即可直接说话，再点一次关闭，不压低系统音乐音量。开麦期间麦克风音频流实时发给阿里云千问，桌面画面在开口与动作完成后按需发送（静音期不盲发截图），无需下载任何本地模型；连按两次 Esc 随时急停。
 - **极简顶部云朵 + 真光标可见滑行**：去掉底部字幕条，仅在菜单栏区域保留顶部 Vivic 云朵（有刘海机型自动贴在刘海右侧）及其下方 2.5 秒自动收起的单行轻提示（鼠标穿透）；任务进行中悬停云朵显示停止图标、点击即停止，空闲点击打开输入框。前台操控模式下，点击及辅助功能 `#N` 按钮均先沿最小急动度微弧平滑滑行系统真光标（短距 0.12 秒起、中长距最慢 0.40 秒，配合 60 Hz 渐细拖尾与双描边点击波纹，用户触碰鼠标瞬间在点击前原子让权），打开应用与快捷键保持直接执行。
@@ -37,26 +36,27 @@ open app/build/VivicDive.app    # 点击菜单栏图标：点一下麦克风说�
 1. **阿里云百炼一把 Key 全包（推荐默认）**。只填阿里云百炼 API Key，前台实时音视频流（`qwen3.8-omni-flash-realtime`）、视觉定位兜底（`qwen3.8-flash`）与后台复杂任务大脑（`qwen4-max`）全部共用这一把密钥。
 2. **混搭 DeepSeek 或自定义网关**。上方填阿里云百炼 Key 驱动实时听看，下方复杂任务大脑选 **DeepSeek**（填 DeepSeek Key）或 **自定义网关**（填接口地址、模型名和视觉 Key）。
 
-点击「保存并连接」后会开启前台操控（Drive）。点击麦克风或按一次说话快捷键开启持续监听，松开快捷键仍继续听。检测到的背景人声也可能上传并产生费用。想用 [Vivic Live](https://github.com/ECdison6227/vivic-live) 时展开可选通话设置，填语音地址和密钥，选 `vivic-live-dive` 仅文字回复或 `duplex-live-1` 语音播报。
+点击「保存并连接」后会开启前台操控（Drive）。点击麦克风或按一次说话快捷键开启千问实时监听，再点一次关闭（松开快捷键仍继续听）。检测到的背景人声也可能上传并产生费用。
 
 **环境变量配置**（终端/开发模式，详见 `.env.example`）：
 
 ```bash
-export DEEPSEEK_API_KEY="your-deepseek-key"  # 持续监听与 DeepSeek 视觉共用
-export FREEFALL_PROVIDER="deepseek:deepseek-flash"
-# 如用千问看屏，改用以下视觉配置，语音仍使用上面的 DeepSeek 密钥
+export DASHSCOPE_API_KEY="your-dashscope-key"  # 阿里云百炼 Key（千问实时流 + 默认千问 4 Max 大脑）
+export FREEFALL_PROVIDER="dashscope:qwen4-max"
+# 如需把后台复杂任务切到 DeepSeek：
+# export DEEPSEEK_API_KEY="your-deepseek-key"
+# export FREEFALL_PROVIDER="deepseek:deepseek-flash"
+# 如需把后台复杂任务切到自定义网关：
 # export FREEFALL_PROVIDER="openai-compatible:qwen4-max"
-# export OPENAI_COMPATIBLE_BASE_URL="https://your-gateway.example.com/v1"
+# export FREEFALL_OPENAI_COMPATIBLE_BASE_URL="https://your-gateway.example.com/v1"
 # export OPENAI_COMPATIBLE_API_KEY="your-gateway-key"
-# 可选：启用 Vivic Live 全双工语音通话时填写
-export VIVIC_VOICE_KEY="your-vivic-live-key"
 ```
 
-**Windows 10 / 11（实验性协议兼容预览）**：
+**Windows 10 / 11（实验性协议兼容预览；本次 v0.9.2 仅更新 macOS 客户端，Windows 脚本默认参数仍为 Vivic Live，待定）**：
 
 ```powershell
 $env:DASHSCOPE_API_KEY = "your-dashscope-key"
-.\scripts\run_windows.ps1                           # 默认安全 dry-run 干跑；真实操控需显式加 -Mode drive -DriveConsent
+.\scripts\run_windows.ps1 -LiveProvider "qwen:qwen3.8-omni-flash-realtime"   # 默认安全 dry-run 干跑；真实操控需显式加 -Mode drive -DriveConsent
 ```
 
 ---
@@ -65,7 +65,7 @@ $env:DASHSCOPE_API_KEY = "your-dashscope-key"
 
 Vivic Dive is built on [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall) (MIT) and stays compatible with its `freefall` / `vivicdive` CLI, safety gate, six-clock telemetry, MCP server, and protocol foundation.
 
-The app starts its own brain. Save & Connect enables Drive. Choose DeepSeek for vision and transcription with one key, or enter a custom visual gateway and optionally add DeepSeek for speech. See [What leaves your computer](#what-leaves-your-computer).
+The app starts its own brain. Save & Connect enables Drive. One Alibaba Cloud Bailian (`DASHSCOPE_API_KEY`) key powers both Qwen Omni Realtime voice/vision and the default Qwen 4 Max heavy brain, or you can switch the heavy brain to DeepSeek or a custom OpenAI-compatible gateway. See [What leaves your computer](#what-leaves-your-computer).
 
 To try the same demo from the command line, run `freefall run --provider fake:demo --decider local --text hi`. If the demo's usual click falls outside the screenshot, it uses the center instead.
 
@@ -111,12 +111,12 @@ flowchart LR
   </picture>
 </p>
 
-- **Native macOS app.** Use DeepSeek continuous listening with either visual provider. The menu bar shows activity and Drive mode moves the real pointer with a trail and click ripples. See [The macOS app](#the-macos-app).
+- **Native macOS app.** Uses Alibaba Cloud Qwen Omni Realtime (`qwen3.8-omni-flash-realtime`) for live listening and on-demand screen viewing, paired with your choice of heavy visual brain (Qwen 4 Max, DeepSeek, or custom OpenAI-compatible gateway). The menu bar shows activity and Drive mode moves the real pointer with a trail and click ripples. See [The macOS app](#the-macos-app).
 - **Spoken replies, off by default.** Answers are written on screen. Turn on Speak replies (Settings > Voice) and every reply is spoken as it arrives, on your Mac with no key and no network. An OpenAI voice is optional. The talk shortcut (⌃Space by default) or Esc stops it at once.
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. Or your ChatGPT plan, with no API key, through the Codex CLI you already signed in with. No vendor SDKs; every adapter is a thin HTTP client.
 - **Continuous screen.** ScreenCaptureKit capture that only sends changed frames, downscaled and timestamped. Retina and multi-display aware. Hide any app from capture with `--exclude-app <bundle id>`.
 - **Voice in.** Live microphone or a WAV file. Partial transcripts are checked while you speak, and the agent starts as soon as the request is complete.
-- **Continuous listening.** The app requests `deepseek-listen:asr` (alias `cloud-listen:asr`). Only detected speech segments and mid-task stop checks go to DeepSeek.
+- **Realtime voice & screen listening.** The macOS app connects directly to `qwen:qwen3.8-omni-flash-realtime` (Alibaba Cloud Bailian) while the microphone is on, streaming audio and pushing compressed screen frames on speech onset and after actions (no separate ASR service; silence pushes no frames).
 - **Speak your language.** `--stt-language es` (or fr, de, pt-BR, ar, hi, zh, ja, ko, ru ...) goes to speech-to-text and tells the planner how to read you; commands stay English.
 - **Instant commands, no model.** "Scroll down", "next tab", "zoom in", "press cmd+t", "click", "type hello", "open Safari", and "again" or "a little more" after a scroll run in about a millisecond with no model call and no key, through the same safety gate and mode as everything else. Anything else goes to the model. See [Command grammar](#command-grammar).
 - **Commands run as they stream.** The planner writes one command per line (`click`, `type`, `press`, `drag`, `scroll`, ...) and each line runs the moment it is complete.
@@ -170,7 +170,7 @@ freefall replay runs/                                                  # timing 
 
 ### Voice that stays on your Mac
 
-This section covers the upstream command line only. Vivic Dive uses cloud transcription.
+This section covers the upstream command line only. The Vivic Dive macOS app uses Alibaba Cloud Qwen Omni Realtime.
 
 `--stt whisper-local` turns speech into text on a Whisper server on this Mac. Freefall sends the audio only to a literal loopback address (127.0.0.1 or ::1), never follows a redirect, ignores proxy settings for this call and sends no key. Live mode is refused while it is on, because Live streams the microphone to its model. The text of your request still goes to the model you picked. No model is bundled; install the server once (tested with whisper.cpp v1.9.5, commit `d1be6fde11ac6e0407606b4e42fe72d34add8037`):
 
@@ -203,7 +203,7 @@ Live mode keeps one realtime multimodal model connected: it hears you continuous
 - **Tools.** `act` runs command lines, `find` resolves a described target from the target app's accessibility tree first and falls back to a grounding model, `check` asks the decision model whether something is done, `say` shows text in the speech bubble, and `task` hands longer multi-step work to the regular planner.
 - **Same safety.** Every action goes through the same gate as the rest of Freefall: confirmation for sends, deletes, payments and credentials, the Dry-run, Background and Drive modes, and Esc twice. Raw coordinates are only accepted near something `find` returned.
 - **Privacy.** Live streams your voice and the whole screen to the Live model while it is on. In Private mode only the app you pick is captured and read: accessibility lookups read that app only and anything outside its windows is masked out of the frames. Password field values are never read in either mode.
-- **Providers.** `live_provider` in `freefall.toml`: `gemini-live:<model>` (default) or `openai-realtime:<model>`. `qwen:<model>` (Qwen Omni realtime) is experimental and untested: the CLI can use it, the app never offers it. `fake:fixture` runs offline for tests.
+- **Providers.** `qwen:<model>` (Qwen Omni Realtime, e.g. `qwen:qwen3.8-omni-flash-realtime`) is the primary live channel in the Vivic Dive macOS app. In the upstream CLI (`live_provider` in `freefall.toml`), `gemini-live:<model>` and `openai-realtime:<model>` are also supported, and `fake:fixture` runs offline for tests.
 
 Turn it on with **Live** in the app's popover, or headless with `app/build/freefall-client connect --target-app FixtureApp --mode background --live`. `freefall bench live` compares Live mode with the planner loop on `FixtureApp`. It reports the runs, success rate, and median and p95 latencies. For the first action it also splits the time into capture to model response, model response to input posted, and posted to result back. Add `--clients headless,overlay` to run the same requests with the companion overlay the app shows. Every run, failures included, goes to `results.json`.
 
@@ -239,7 +239,7 @@ freefall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai
 
 **Talk** with ⌃Space (Control and Space) from any app. Press once to start continuous listening and again to stop. The default is ⌃⇧Space with multiple keyboard layouts. You can also type in the popover.
 
-DeepSeek detects the spoken language automatically.
+Qwen Omni Realtime detects spoken Chinese and English automatically.
 
 **Permissions.** Onboarding walks you through each one and opens the right System Settings page.
 
@@ -247,7 +247,7 @@ DeepSeek detects the spoken language automatically.
 |---|---|
 | Screen Recording | frames for the model |
 | Accessibility | pressing buttons, focusing fields and inserting text; posting input; noticing when you touch the mouse or keyboard |
-| Microphone | Continuous listening sends detected speech to DeepSeek. Optional Vivic Live streams audio. The orange microphone indicator is visible while recording. |
+| Microphone | While listening is on, streams microphone audio to Alibaba Cloud Qwen Realtime (`qwen3.8-omni-flash-realtime`). The orange microphone indicator is visible while recording. |
 | Input Monitoring | only if macOS refuses the listen-only input tap without it |
 
 If screen capture cannot start, the overlay says why. Check Screen Recording for Freefall under System Settings > Privacy & Security; after granting it, quit and reopen Freefall, since macOS applies the permission only to a new launch. In Private mode, select an app and keep its window visible on the current desktop, then reconnect. Private mode never falls back to sharing your whole display.
@@ -434,7 +434,6 @@ While Freefall runs, it streams your screen to the model you pick, like other sc
 |---|---|---|
 | Your visual planner model (DashScope / Alibaba Cloud, OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
 | Alibaba Cloud Qwen Realtime (primary live mode) | Microphone audio while mic is on, plus compressed screen frames on speech onset and after actions (≤1280×720, ≤180 KB; no frames during silence) | While microphone listening is on |
-| Optional Vivic Live voice call (`VIVIC_VOICE_URL`) | Microphone audio, compact text status (frontmost app, queue titles, staged file titles), tool call outputs (no raw screen pixels) | Only when optional Vivic Live call toggle is turned on |
 | OpenAI, if its key is saved | The action and frame for the safety check | Per click or typed text |
 
 ## Safety
@@ -453,11 +452,11 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 ## FAQ
 
-**Do I need an API key?** One DeepSeek key covers vision and speech. With a custom visual gateway, use a separate DeepSeek key for speech or type instead.
+**Do I need an API key?** One Alibaba Cloud Bailian (`DASHSCOPE_API_KEY`) key covers Qwen Realtime listening/viewing and the default Qwen 4 Max heavy brain. You can optionally switch the heavy brain to DeepSeek or a custom OpenAI-compatible gateway.
 
-**Where do my keys go?** The app keeps them in your login Keychain and passes the ones the brain needs (the selected visual and Live keys, DeepSeek for transcription, and OpenAI for safety checks) to the brain it starts, as environment variables of that one process. A brain you start yourself, and the command line, read your environment instead. Keys are never written to files or logs, and provider errors that echo a key back are scrubbed before they are shown or logged.
+**Where do my keys go?** The app keeps them in your login Keychain and passes the ones the brain needs (DashScope for Qwen Realtime, the selected heavy visual brain key, and OpenAI for safety checks if saved) to the brain it starts, as environment variables of that one process. A brain you start yourself, and the command line, read your environment instead. Keys are never written to files or logs, and provider errors that echo a key back are scrubbed before they are shown or logged.
 
-**What leaves my Mac?** The visual provider receives screen frames and app text. DeepSeek receives detected speech during continuous listening, including background voices loud enough to trigger detection. Silent periods alone cause no transcription requests. Optional Vivic Live streams microphone audio while enabled. See [What leaves your computer](#what-leaves-your-computer).
+**What leaves my Mac?** The visual provider receives screen frames and app text. While microphone listening is on, Alibaba Cloud Qwen Realtime receives live microphone audio and on-demand compressed screen frames (on speech onset and after actions; no frames are pushed during silence). Turning the microphone off stops audio streaming immediately. See [What leaves your computer](#what-leaves-your-computer).
 
 **Will it take over my mouse?** Drive mode is enabled when you save and connect. Dry-run posts nothing, and Background acts in your apps while your pointer stays put. Esc twice stops everything in every mode.
 

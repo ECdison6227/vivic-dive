@@ -65,21 +65,19 @@ import Testing
     #expect(AppState(store: store).voiceOn)
 }
 
-/// Vivic Live full-duplex speaks by default unless quietSessions is enabled;
-/// other Live providers stay opt-in following Speak replies.
+/// Qwen realtime stays silent (text & drawings only) even when Speak replies is on;
+/// upstream live providers follow Speak replies opt-in. Never in quietSessions.
 @MainActor
-@Test func liveVoiceIsOptInLikeSpokenReplies() {
+@Test func qwenRealtimeStaysSilentWhileUpstreamLiveFollowsSpokenReplies() {
     let suite = "ai.freefall.app.live-voice-default-tests"
     guard let store = UserDefaults(suiteName: suite) else { return }
     store.removePersistentDomain(forName: suite)
     defer { store.removePersistentDomain(forName: suite) }
-    // Default Vivic Live full-duplex voice is enabled unless quietSessions is on.
-    let vivic = AppState(store: store)
-    #expect(vivic.liveVoice)
-    vivic.quietSessions = true
-    #expect(!vivic.liveVoice)
+    let qwen = AppState(store: store)
+    #expect(!qwen.liveVoice)
+    qwen.voiceOn = true
+    #expect(!qwen.liveVoice)  // Qwen realtime stays text/circle-only
 
-    // Non-Vivic live providers follow voiceOn opt-in.
     store.removePersistentDomain(forName: suite)
     store.set("gemini-live:gemini-4-live", forKey: "liveProvider")
     #expect(!AppState(store: store).liveVoice)
@@ -91,20 +89,15 @@ import Testing
 }
 
 @MainActor
-@Test func vivicDiveKeepsTextOnlySelectionEvenWithSpokenRepliesEnabled() {
-    let suite = "ai.freefall.app.vivic-dive-tests"
+@Test func legacyVivicLivePreferenceMigratesToQwenRealtime() {
+    let suite = "ai.freefall.app.qwen-migration-tests"
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     defer { store.removePersistentDomain(forName: suite) }
-    let state = AppState(store: store)
-    state.voiceOn = true
-    state.liveProvider = LiveProviders.vivicDive
-    #expect(!state.liveVoice)
-    let restored = AppState(store: state.defaults)
-    #expect(restored.liveProvider == "vivic:vivic-live-dive")
+    store.set("vivic:duplex-live-1", forKey: "liveProvider")
+    let restored = AppState(store: store)
+    #expect(restored.liveProvider == LiveProviders.qwenRealtime)
     #expect(!restored.liveVoice)
-    restored.liveProvider = LiveProviders.vivicDefault
-    #expect(restored.liveVoice)
 }
 
 /// Tests run in parallel: each passes its own store, and the global
@@ -143,13 +136,12 @@ import Testing
     state.driveConsent = false
     state.mode = .background
     let ok = state.saveSimpleConnection(visionURL: "", visionModel: "", visionKey: nil,
-                                        voiceURL: "", voiceKey: nil, voiceProvider: LiveProviders.vivicDive,
                                         visionMode: .dashScope, dashScopeKey: " shared ")
     #expect(ok && writes == ["DASHSCOPE_API_KEY"])
     #expect(state.provider == "DashScope" && state.providerSpec == "dashscope:qwen4-max")
     #expect(state.driveConsent && state.mode == .drive && state.disclosureAccepted)
     #expect(!state.needsSimpleSetup && state.onboarded)
-    #expect(!state.liveVoice && state.liveProvider == LiveProviders.vivicDive)
+    #expect(!state.liveVoice && state.liveProvider == LiveProviders.qwenRealtime)
     let restored = AppState(store: state.defaults)
     restored.keyIsSaved = state.keyIsSaved
     #expect(restored.providerSpec == "dashscope:qwen4-max" && !restored.needsSimpleSetup)
@@ -164,7 +156,7 @@ import Testing
     state.brainKeys = { accounts in stored.filter { accounts.contains($0.key) } }
     state.ensureBrain = { _, _ in }
     let ok = state.saveSimpleConnection(visionURL: " https://vision.example.org/v1 ", visionModel: "", visionKey: "vision",
-                                        voiceURL: "", voiceKey: nil, visionMode: .gateway, dashScopeKey: "bailian")
+                                        visionMode: .gateway, dashScopeKey: "bailian")
     #expect(ok && state.provider == "OpenAI-Compatible" && state.model == "qwen4-max")
     #expect(state.openaiCompatibleBaseURL == "https://vision.example.org/v1")
     let env = BrainLaunch.childEnvironment(base: [:], keys: state.brainKeys(state.keyAccountsForBrain))

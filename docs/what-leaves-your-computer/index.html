@@ -41,7 +41,7 @@
         { "@type": "Question", "name": "Does Freefall have telemetry?",
           "acceptedAnswer": { "@type": "Answer", "text": "No. Freefall sends nothing to its authors. Timing logs stay on your Mac. Data goes only to the model providers you configure." } },
         { "@type": "Question", "name": "Can Freefall run with nothing leaving my Mac?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Yes: use a local planner model, the offline local decision model, type your requests instead of speaking, and leave Live mode off. Vivic Dive uses DeepSeek for continuous listening." } },
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes: use a local planner model, the offline local decision model, type your requests instead of speaking, and leave Live mode off. Vivic Dive uses Alibaba Cloud Qwen Realtime when microphone listening is turned on." } },
         { "@type": "Question", "name": "Where are my API keys stored?",
           "acceptedAnswer": { "@type": "Answer", "text": "The app keeps keys in your login Keychain and passes them only to the local brain process it starts. Keys go to the provider they belong to as the request's authorization, and are never written to files or logs." } }
       ]
@@ -87,7 +87,7 @@
   <p>From the command line you can also hide any app from capture with <code>--exclude-app &lt;bundle id&gt;</code>.</p>
 
   <h3>Audio</h3>
-  <p>In Vivic Dive, turning on the microphone streams live microphone audio directly to Alibaba Cloud Qwen Realtime (<code>qwen3.8-omni-flash-realtime</code>) along with on-demand screen frames when you start speaking and after actions (no separate speech-to-text service is called; turning the microphone off stops streaming immediately). Optional Vivic Live streams microphone audio only when its call toggle is enabled. macOS shows an orange indicator while recording.</p>
+  <p>In Vivic Dive, turning on the microphone streams live microphone audio directly to Alibaba Cloud Qwen Realtime (<code>qwen3.8-omni-flash-realtime</code>) along with on-demand screen frames when you start speaking and after actions (no separate speech-to-text service is called; turning the microphone off stops streaming immediately). macOS shows an orange indicator while recording.</p>
 
   <h3>Accessibility text</h3>
   <p>When a target app is set, Freefall reads that app's accessibility tree into a numbered list of on-screen elements (role, name, a short value, position) so the model can press a button by number instead of guessing pixels. Only that app's process is read, password fields are never listed, and elements outside the captured frame are dropped, so nothing the screenshot does not show reaches a model this way. In Live mode, the <code>find</code> tool reads the target app (or, with no target, the frontmost app) to match the thing you described.</p>
@@ -145,7 +145,7 @@
   <h3>Does Freefall have telemetry?</h3>
   <p>No. Freefall sends nothing to its authors. Timing logs stay on your Mac. Data goes only to the model providers you configure.</p>
   <h3>Can Freefall run with nothing leaving my Mac?</h3>
-  <p>Yes: use a local planner model, the offline <code>local</code> decision model, type your requests instead of speaking, and leave Live mode off. Vivic Dive uses DeepSeek for continuous listening.</p>
+  <p>Yes: use a local planner model, the offline <code>local</code> decision model, type your requests instead of speaking, and leave Live mode off. Vivic Dive uses Alibaba Cloud Qwen Realtime when microphone listening is turned on.</p>
   <h3>Where are my API keys stored?</h3>
   <p>The app keeps keys in your login Keychain and passes them only to the local brain process it starts. Keys go to the provider they belong to as the request's authorization, and are never written to files or logs.</p>
   </section>

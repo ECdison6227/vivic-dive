@@ -4,20 +4,12 @@ import Testing
 @testable import FreefallCore
 
 @MainActor
-@Test func missingVivicKeyKeepsCloudListening() {
-    let state = onboardingState()
-    state.cloudListenActive = true
-    state.live = true
-    state.keyIsSaved = { $0 != "VIVIC_VOICE_KEY" }
+@Test func vivicVendorsAreRemovedFromAppLiveProviders() {
     for vendor in ["vivic", "vivic-live", "duplex-live"] {
-        state.liveProvider = "\(vendor):duplex-live-1"
-        state.vivicVoiceURL = "wss://voice.example.org/realtime"
-        state.liveDetail = nil
-        state.setLive(true)
-        #expect(state.live && state.cloudListenActive)
-        #expect(!state.cloudLiveActive)
-        #expect(state.liveDetail?.contains("语音密钥") == true)
+        #expect(!LiveProviders.appVendors.contains(vendor))
+        #expect(LiveProviders.forApp("\(vendor):duplex-live-1") == LiveProviders.qwenRealtime)
     }
+    #expect(LiveProviders.appDefault == LiveProviders.qwenRealtime)
 }
 
 @MainActor

@@ -136,7 +136,7 @@ enum Connect {
                         off = end
                         Thread.sleep(forTimeInterval: 0.019)
                     }
-                    // Keep streaming live microphone silence so Vivic Live's VAD & turn engine run continuously
+                    // Keep streaming live microphone silence so the realtime backend's VAD & turn engine run continuously
                     let silence = Data(count: chunkBytes)
                     for _ in 0..<1200 {
                         DispatchQueue.main.async {

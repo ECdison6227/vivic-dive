@@ -156,7 +156,6 @@ final class AppState: ObservableObject {
     @Published var provider: String { didSet { defaults.set(provider, forKey: "provider") } }
     @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
     @Published var openaiCompatibleBaseURL: String { didSet { defaults.set(openaiCompatibleBaseURL, forKey: "openaiCompatibleBaseURL") } }
-    @Published var vivicVoiceURL: String { didSet { defaults.set(vivicVoiceURL, forKey: "vivicVoiceURL") } }
     @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Freefall never asks. Sent to the brain in session.create.
@@ -279,12 +278,12 @@ final class AppState: ObservableObject {
     @Published var voiceName: String { didSet { defaults.set(voiceName, forKey: "voiceName"); speechChanged() } }
     @Published var voiceRate: Double { didSet { defaults.set(voiceRate, forKey: "voiceRate"); speechChanged() } }
 
-    /// Vivic Live plays spoken audio by default except in the text-only Dive model;
-    /// other live providers play when Speak replies is enabled. Never in quietSessions.
+    /// Qwen realtime stays silent (on-screen text & drawings only); upstream live providers
+    /// follow Speak replies opt-in. Never speaks in quietSessions.
     var liveVoice: Bool {
-        if quietSessions || liveProvider == LiveProviders.vivicDive { return false }
+        if quietSessions { return false }
         let vendor = liveProvider.split(separator: ":").first?.lowercased() ?? ""
-        if ["vivic", "vivic-live", "duplex-live"].contains(vendor) { return true }
+        if ["qwen", "qwen-omni", "dashscope"].contains(vendor) { return false }
         return voiceOn
     }
 
@@ -423,7 +422,6 @@ final class AppState: ObservableObject {
         provider = savedProvider
         model = d.string(forKey: "model") ?? BrainLaunch.provider(named: savedProvider).defaultModel
         openaiCompatibleBaseURL = d.string(forKey: "openaiCompatibleBaseURL") ?? ""
-        vivicVoiceURL = d.string(forKey: "vivicVoiceURL") ?? "wss://edsionc.top/duplex/v1/realtime"
         driveConsent = d.object(forKey: "driveConsent") as? Bool ?? true
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
@@ -674,8 +672,6 @@ final class AppState: ObservableObject {
         var extraEnv: [String: String] = [:]
         let customURL = self.openaiCompatibleBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if self.provider == "OpenAI-Compatible", !customURL.isEmpty { extraEnv["FREEFALL_OPENAI_COMPATIBLE_BASE_URL"] = customURL }
-        let voiceURL = self.vivicVoiceURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !voiceURL.isEmpty { extraEnv["VIVIC_VOICE_URL"] = voiceURL }
         self.brain.ensure(brainURL: url, providerSpec: self.providerSpec, arguments: self.brainArguments,
                           extraEnv: extraEnv, keys: { read(accounts) }, done: done)
     }
@@ -689,26 +685,21 @@ final class AppState: ObservableObject {
     }
 
     /// Saves primary Alibaba Cloud Bailian realtime key + selected heavy visual brain
-    /// (Qwen 4 Max sharing the same Bailian key, DeepSeek, or custom gateway) + optional Vivic Live.
+    /// (Qwen 4 Max sharing the same Bailian key, DeepSeek, or custom gateway).
     func saveSimpleConnection(
         visionURL: String,
         visionModel: String,
         visionKey: String?,
-        voiceURL: String,
-        voiceKey: String?,
-        voiceProvider: String? = nil,
         visionMode: VisionMode = .dashScope,
         dashScopeKey: String? = nil
     ) -> Bool {
         let cleanVisionURL = visionURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanModel = visionModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanVoiceURL = voiceURL.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard let account = visionMode.provider.keyAccount else { return false }
         let keys: [(String, String?)] = [
             ("DASHSCOPE_API_KEY", visionMode == .dashScope ? (dashScopeKey ?? visionKey) : dashScopeKey),
             (account, visionMode == .dashScope ? nil : visionKey),
-            ("VIVIC_VOICE_KEY", voiceKey),
         ]
         for (name, value) in keys {
             guard let key = value?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { continue }
@@ -719,8 +710,7 @@ final class AppState: ObservableObject {
         provider = visionMode.rawValue
         model = visionMode == .gateway && !cleanModel.isEmpty ? cleanModel : visionMode.provider.defaultModel
         if visionMode == .gateway { openaiCompatibleBaseURL = cleanVisionURL }
-        vivicVoiceURL = cleanVoiceURL.isEmpty ? "wss://edsionc.top/duplex/v1/realtime" : cleanVoiceURL
-        if let voiceProvider { liveProvider = LiveProviders.forApp(voiceProvider) }
+        liveProvider = LiveProviders.qwenRealtime
         qwenReconnectAttempted = false
         driveConsent = true
         mode = .drive
@@ -843,7 +833,7 @@ final class AppState: ObservableObject {
             let queued = self.pendingText
             self.pendingText.removeAll()
             queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
-            // Reconnect the same backend. Never fall back from ASR to Vivic Live.
+            // Reconnect the active realtime backend.
             if self.live {
                 if self.voiceStaysLocal {
                     self.endLive(notify: false)
@@ -1073,16 +1063,6 @@ final class AppState: ObservableObject {
             overlay.model.showError("Voice stays on this Mac: Live is off")
             return
         }
-        // Never tear down a working DeepSeek listener for an unconfigured Vivic Live connection.
-        let liveSpec = LiveProviders.forApp(liveProvider)
-        let vendor = liveSpec.split(separator: ":").first?.lowercased() ?? ""
-        if ["vivic", "vivic-live", "duplex-live"].contains(vendor), !keyIsSaved("VIVIC_VOICE_KEY") {
-            let host = URL(string: vivicVoiceURL)?.host ?? ""
-            if cloudListenActive || host.isEmpty || !Disclosure.isLoopback(host: host) {
-                liveDetail = "请先在「连接设置」填入 Vivic Live 语音密钥"
-                return
-            }
-        }
         // The Live model's company must be in what the user accepted; if it
         // is new, ask first (accepting turns Live on). No audio or frame before.
         guard consent.covers(recipients(includeLive: true)) else {
@@ -1092,8 +1072,8 @@ final class AppState: ObservableObject {
             return
         }
         if cloudListenActive { endLive(notify: true) }
-        // Dive needs only the microphone. Do not start its speaker or duck other audio.
-        if liveSpec != LiveProviders.vivicDive, let activeSession = session {
+        // Only start duplex speaker/VPIO when spoken replies are enabled; otherwise plain mic avoids ducking music.
+        if liveVoice, let activeSession = session {
             let engine = activeSession.duplexAudio
             engine.deviceID = chosenMicrophone
             engine.onMicLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
@@ -1120,7 +1100,7 @@ final class AppState: ObservableObject {
             }
         }
         live = true
-        liveDetail = "正在连接全双工语音…"
+        liveDetail = "正在连接实时语音…"
         if let session, status == .connected { session.startLive(provider: LiveProviders.forApp(liveProvider)) } else if status != .connecting { connect() }
         overlay.model.set(state: .listening)
         overlay.model.setAura(phase: .listening, intensity: 0.65)

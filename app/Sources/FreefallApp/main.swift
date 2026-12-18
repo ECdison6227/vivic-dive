@@ -274,7 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         b.title = ""
         b.imagePosition = .imageOnly
         let tip = state.status == .connected
-            ? (state.live ? "Vivic Dive · 全双工语音聆听中（连按两下 Esc 急停）" : "Vivic Dive · 已就绪（点击打开）")
+            ? (state.live ? "Vivic Dive · 千问实时聆听中（连按两下 Esc 急停）" : "Vivic Dive · 已就绪（点击打开）")
             : "Vivic Dive · 点击打开连接设置"
         b.toolTip = tip
         b.setAccessibilityLabel(tip)

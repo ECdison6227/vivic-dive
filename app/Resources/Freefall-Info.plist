@@ -19,7 +19,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.9.1</string>
+	<string>0.9.2</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSApplicationCategoryType</key>
@@ -35,7 +35,7 @@
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Vivic Dive needs Screen Recording so it can see your screen and operate apps accurately.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Vivic Dive streams real-time microphone audio and screen frames to Alibaba Cloud Qwen (or optional Vivic Live) while listening is enabled.</string>
+	<string>Vivic Dive streams real-time microphone audio and screen frames to Alibaba Cloud Qwen while listening is enabled.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Freefall uses Apple Events to control apps on your Mac when you ask it to.</string>
 	<key>NSAccessibilityUsageDescription</key>

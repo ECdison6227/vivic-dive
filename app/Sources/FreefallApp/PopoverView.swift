@@ -28,11 +28,22 @@ struct PopoverView: View {
 
             askField
                 .padding(.horizontal, 16)
+                .padding(.bottom, hasLiveStatusNote ? 8 : 14)
 
-            liveRow
+            if let note = liveStatusNote {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(P.cutaway)
+                    Text(note)
+                        .font(T.caption)
+                        .foregroundStyle(P.cutaway)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
                 .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 14)
+                .padding(.bottom, 12)
+            }
 
             if let a = state.answer {
                 Divider().overlay(P.hairline)
@@ -125,7 +136,7 @@ struct PopoverView: View {
                 Text("填一把阿里云百炼密钥即可开始")
                     .font(T.label)
                     .foregroundStyle(P.ink)
-                Text("后台复杂任务默认复用千问 4 Max，也可混搭 DeepSeek")
+                Text("后台复杂任务默认复用千问 4 Max，也可切 DeepSeek 或自定义网关")
                     .font(T.caption)
                     .foregroundStyle(P.ink2)
             }
@@ -205,29 +216,14 @@ struct PopoverView: View {
         )
     }
 
-    private var liveRow: some View {
-        let hasLiveErr = !state.live && (state.liveDetail?.isEmpty == false)
-        return HStack(spacing: 10) {
-            Circle()
-                .fill(state.cloudLiveActive ? P.landed : (hasLiveErr ? P.cutaway : P.ink3.opacity(0.6)))
-                .frame(width: 6, height: 6)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("云端语音通话（可选 · Vivic Live）")
-                    .font(T.label)
-                    .foregroundStyle(P.ink)
-                Text(state.liveDetail ?? "麦克风默认使用千问实时流，可另开 Vivic Live 语音通话")
-                    .font(T.caption)
-                    .foregroundStyle(hasLiveErr ? P.cutaway : P.ink2)
-                    .lineLimit(2)
-            }
-            Spacer()
-            Toggle("", isOn: Binding(get: { state.cloudLiveActive }, set: { state.setLive($0) }))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .labelsHidden()
-                .accessibilityLabel("全双工语音")
+    private var liveStatusNote: String? {
+        guard !state.live, let detail = state.liveDetail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty else {
+            return nil
         }
+        return detail
     }
+
+    private var hasLiveStatusNote: Bool { liveStatusNote != nil }
 
     // MARK: - Answer, Now & Recent
 

@@ -3,7 +3,7 @@ import FreefallCore
 import SwiftUI
 
 /// Minimal two-card setup: Alibaba Cloud Bailian Qwen realtime stream + heavy task brain
-/// (reuses Bailian Qwen 4 Max by default, or mixes in DeepSeek / custom gateway) + optional Vivic Live.
+/// (reuses Bailian Qwen 4 Max by default, or switches to DeepSeek / custom gateway).
 struct SettingsView: View {
     @ObservedObject var state: AppState
     var onDone: () -> Void = {}
@@ -22,12 +22,6 @@ struct SettingsView: View {
     @ViewState private var visionKey = ""
     @ViewState private var replacingVisionKey = false
 
-    @ViewState private var voiceURL = ""
-    @ViewState private var voiceProvider = LiveProviders.vivicDefault
-    @ViewState private var voiceKey = ""
-    @ViewState private var replacingVoiceKey = false
-    @ViewState private var showOptionalVoice = false
-
     @ViewState private var savedNote: String?
     @ViewState private var errorNote: String?
 
@@ -40,7 +34,6 @@ struct SettingsView: View {
     private var hasDashScopeKey: Bool { state.keyIsSaved("DASHSCOPE_API_KEY") }
     private var hasDeepSeekKey: Bool { state.keyIsSaved("DEEPSEEK_API_KEY") }
     private var hasGatewayKey: Bool { state.keyIsSaved("OPENAI_COMPATIBLE_API_KEY") }
-    private var hasVoiceKey: Bool { state.keyIsSaved("VIVIC_VOICE_KEY") }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -49,7 +42,6 @@ struct SettingsView: View {
                     header
                     realtimeCard
                     brainCard
-                    voiceCard
                     preferencesCard
                     permissionsRow
                 }
@@ -65,16 +57,13 @@ struct SettingsView: View {
                 .padding(.vertical, 12)
         }
         .frame(width: 480)
-        .frame(minHeight: 420, idealHeight: 620, maxHeight: 640)
+        .frame(minHeight: 400, idealHeight: 540, maxHeight: 580)
         .background(P.surface)
         .tint(P.canopy)
         .onAppear {
             visionMode = AppState.VisionMode(rawValue: state.provider) ?? .dashScope
             visionURL = state.openaiCompatibleBaseURL
             visionModel = visionMode == .gateway && !state.model.isEmpty ? state.model : AppState.VisionMode.gateway.provider.defaultModel
-            voiceURL = state.vivicVoiceURL.isEmpty ? "wss://edsionc.top/duplex/v1/realtime" : state.vivicVoiceURL
-            voiceProvider = state.liveProvider
-            showOptionalVoice = state.cloudLiveActive
             perms.poll()
             mic.refresh()
         }
@@ -97,7 +86,7 @@ struct SettingsView: View {
                 Text("Vivic Dive 连接设置")
                     .font(T.title)
                     .foregroundStyle(P.ink)
-                Text("千问实时音视频流听看操作，复杂大脑可复用千问 4 Max 或选 DeepSeek。")
+                Text("千问实时音视频流听看操作，复杂大脑可选千问 4 Max、DeepSeek 或自定义网关。")
                     .font(T.callout)
                     .foregroundStyle(P.ink2)
             }
@@ -189,55 +178,6 @@ struct SettingsView: View {
                     .textFieldStyle(.roundedBorder)
             }
         }
-    }
-
-    // MARK: - Optional Voice Call Card
-
-    private var voiceCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(Theme.Motion.snappy) { showOptionalVoice.toggle() }
-            } label: {
-                HStack {
-                    Text("可选：全双工语音通话（Vivic Live）")
-                        .font(T.headline)
-                        .foregroundStyle(P.ink)
-                    Spacer()
-                    Text(hasVoiceKey ? "已配置" : (showOptionalVoice ? "收起" : "展开"))
-                        .font(T.caption)
-                        .foregroundStyle(hasVoiceKey ? P.landed : P.ink3)
-                    Image(systemName: showOptionalVoice ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(P.ink3)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if showOptionalVoice {
-                fieldRow(label: "回复方式") {
-                    Picker("回复方式", selection: $voiceProvider) {
-                        Text("语音回复").tag(LiveProviders.vivicDefault)
-                        Text("仅文字（省钱）").tag(LiveProviders.vivicDive)
-                        if ![LiveProviders.vivicDefault, LiveProviders.vivicDive].contains(state.liveProvider) {
-                            Text(state.liveProvider).tag(state.liveProvider)
-                        }
-                    }
-                    .labelsHidden()
-                }
-
-                fieldRow(label: "语音地址") {
-                    TextField("wss://edsionc.top/duplex/v1/realtime", text: $voiceURL)
-                        .font(T.mono)
-                        .textFieldStyle(.roundedBorder)
-                }
-
-                keyField("Vivic Live API Key", saved: hasVoiceKey, value: $voiceKey, replacing: $replacingVoiceKey)
-            }
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(P.hairline, lineWidth: 0.5))
     }
 
     // MARK: - Quiet Preferences
@@ -348,16 +288,6 @@ struct SettingsView: View {
                 return
             }
         }
-        let cleanVoice = voiceURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleanVoice.isEmpty {
-            guard let parsedVoice = URL(string: cleanVoice),
-                  let aScheme = parsedVoice.scheme?.lowercased(),
-                  let aHost = parsedVoice.host, !aHost.isEmpty,
-                  aScheme == "wss" || aScheme == "https" || ((aScheme == "ws" || aScheme == "http") && Disclosure.isLoopback(host: aHost)) else {
-                errorNote = "远端语音地址请使用 wss://（仅本机允许 ws://）"
-                return
-            }
-        }
         let brainKey: String?
         switch visionMode {
         case .dashScope:
@@ -379,9 +309,6 @@ struct SettingsView: View {
             visionURL: cleanURL,
             visionModel: visionModel,
             visionKey: brainKey,
-            voiceURL: cleanVoice,
-            voiceKey: voiceKey.isEmpty ? nil : voiceKey,
-            voiceProvider: voiceProvider,
             visionMode: visionMode,
             dashScopeKey: dashScopeKey
         )
@@ -391,9 +318,7 @@ struct SettingsView: View {
             dashScopeKey = ""
             replacingDeepSeekKey = false
             replacingDashScopeKey = false
-            voiceKey = ""
             replacingVisionKey = false
-            replacingVoiceKey = false
             savedNote = "已保存，正在连接…"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { onDone() }
         } else {

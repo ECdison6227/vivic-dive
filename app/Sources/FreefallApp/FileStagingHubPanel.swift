@@ -195,7 +195,7 @@ final class FileStagingHubController {
 }
 
 /// Pure frameless floating photo/file stack — zero window box, zero header, zero buttons.
-/// Drag files onto the edge to stage; speak to Vivic Live to send or clear.
+/// Drag files onto the edge to stage; speak to Vivic Dive to send or clear.
 struct FileStagingHubView: View {
     @ObservedObject var state: AppState
     var onCollapse: () -> Void = {}

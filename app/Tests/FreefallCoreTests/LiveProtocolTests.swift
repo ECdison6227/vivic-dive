@@ -36,6 +36,7 @@ import Testing
     @Test func appAllowsQwenRealtimeAndNeverStartsFake() {
         #expect(LiveProviders.forApp("qwen:qwen3.8-omni-flash-realtime") == "qwen:qwen3.8-omni-flash-realtime")
         #expect(LiveProviders.forApp("dashscope:qwen3.8-omni-flash-realtime") == "dashscope:qwen3.8-omni-flash-realtime")
+        #expect(LiveProviders.forApp("vivic:duplex-live-1") == LiveProviders.qwenRealtime)
         #expect(LiveProviders.forApp("fake:fixture") == LiveProviders.appDefault)
         #expect(LiveProviders.forApp(nil) == LiveProviders.appDefault)
         #expect(LiveProviders.forApp("openai-realtime:gpt-realtime-2.1") == "openai-realtime:gpt-realtime-2.1")
@@ -67,7 +68,7 @@ import Testing
     @Test func sessionCreateAdvertisesLiveCapabilities() throws {
         let c = SessionCreate(displays: [], mode: .background, inputBackend: "pid-events")
         #expect(c.capabilities == ["ax.query", "ax.elements", "live", "voice.out", "aura", "hub", "queue"])
-        #expect(LiveProviders.appDefault == "vivic:duplex-live-1")
+        #expect(LiveProviders.appDefault == LiveProviders.qwenRealtime)
     }
 
     @Test func voiceFramesRoundTrip() throws {

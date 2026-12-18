@@ -5,7 +5,7 @@ import Foundation
 /// Unified full-duplex macOS audio engine:
 /// - Runs microphone capture AND 24 kHz voice playback inside ONE `AVAudioEngine`,
 ///   enabling Apple's Voice Processing IO (`setVoiceProcessingEnabled(true)`) so
-///   speakerphone playback never triggers self-barge-in on Vivic Live.
+///   speakerphone playback never triggers self-barge-in during live sessions.
 /// - Gracefully handles `AVAudioEngineConfigurationChange` (headphone / AirPods
 ///   plug & unplug) without crashing.
 /// - Tracks exact playback completion via generation-guarded `.dataPlayedBack`
@@ -30,7 +30,7 @@ public final class DuplexAudioEngine {
     public private(set) var running = false
     public var deviceID: UInt32?
 
-    // Run & playhead accounting (for Vivic Live exact barge-in truncation)
+    // Run & playhead accounting (for exact live audio barge-in truncation)
     private let lock = NSLock()
     private var activeRunID: String?
     private var runGeneration: UInt64 = 0
@@ -281,7 +281,7 @@ public final class DuplexAudioEngine {
         }
         guard let out else { return }
         let speakerActive = lock.withLock { pendingChunks > 0 }
-        // Gentle client-side playback noise gate: while Vivic Live audio is playing,
+        // Gentle client-side playback noise gate: while live audio is playing,
         // silence sub-speech room ticks/clicks (<0.18 normalized level) so faint noises
         // never trigger false barge-ins, while real human speech passes cleanly.
         let gateBlocked = speakerActive && out.level < 0.18
