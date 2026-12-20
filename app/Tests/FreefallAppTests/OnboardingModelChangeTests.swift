@@ -1,0 +1,169 @@
+import Foundation
+import FreefallCore
+import Testing
+@testable import FreefallApp
+
+/// Regression: during Run onboarding again, picking Fully local or Demo
+/// changed the setting but not the running brain, so frames kept going to the
+/// old cloud company while the menu bar said they stayed on this Mac.
+
+@Test func aChangeRestartsTheAppsBrainReconnectsAnOtherOneAndOnFirstRunDoesNothing() {
+    #expect(BrainLaunch.settingsChange(brainRunning: true, sessionOpen: true) == .restart)
+    #expect(BrainLaunch.settingsChange(brainRunning: true, sessionOpen: false) == .restart)
+    #expect(BrainLaunch.settingsChange(brainRunning: false, sessionOpen: true) == .reconnect)
+    #expect(BrainLaunch.settingsChange(brainRunning: false, sessionOpen: false) == .nothing)
+}
+
+@MainActor
+@Test func pickingAModelInOnboardingAppliesItToTheRunningBrain() {
+    let state = onboardingState()
+    var applied = 0
+    state.applyBrainSettings = { applied += 1 }
+
+    state.chooseModel("Local")
+    #expect(state.provider == "Local")
+    #expect(state.model == BrainLaunch.provider(named: "Local").defaultModel)
+    #expect(applied == 1)
+
+    state.chooseModel("Demo")
+    #expect(state.provider == "Demo")
+    #expect(applied == 2)
+
+    state.chooseModel("Anthropic")
+    #expect(applied == 3)
+
+    // The same provider again changes nothing and restarts nothing.
+    state.chooseModel("Anthropic")
+    #expect(applied == 3)
+}
+
+@MainActor
+@Test func onFirstRunAModelChangeConnectsNothing() {
+    let state = onboardingState()
+    state.consent = Disclosure.Consent()  // first run: nothing accepted yet
+    #expect(state.session == nil && !state.brain.running)
+
+    state.chooseModel("Local")
+    state.chooseModel("Demo")
+
+    // Had it connected, the disclosure would have been asked for.
+    #expect(state.session == nil)
+    #expect(!state.needsDisclosure)
+    #expect(state.status == .off)
+    #expect(!state.brain.running)
+}
+
+@MainActor
+@Test func spokenRepliesStayOffForUpgradingUsersAndKeepAnExplicitChoice() {
+    let suite = "ai.freefall.app.voice-default-tests"
+    guard let store = UserDefaults(suiteName: suite) else { return }
+    store.removePersistentDomain(forName: suite)
+    defer { store.removePersistentDomain(forName: suite) }
+    store.set("OpenAI", forKey: "provider")  // an install from before, never touched voice
+    #expect(!AppState(store: store).voiceOn)
+    store.set(true, forKey: "voiceOn")  // someone who turned it on keeps it
+    #expect(AppState(store: store).voiceOn)
+}
+
+/// Qwen realtime stays silent (text & drawings only) even when Speak replies is on;
+/// upstream live providers follow Speak replies opt-in. Never in quietSessions.
+@MainActor
+@Test func qwenRealtimeStaysSilentWhileUpstreamLiveFollowsSpokenReplies() {
+    let suite = "ai.freefall.app.live-voice-default-tests"
+    guard let store = UserDefaults(suiteName: suite) else { return }
+    store.removePersistentDomain(forName: suite)
+    defer { store.removePersistentDomain(forName: suite) }
+    let qwen = AppState(store: store)
+    #expect(!qwen.liveVoice)
+    qwen.voiceOn = true
+    #expect(!qwen.liveVoice)  // Qwen realtime stays text/circle-only
+
+    store.removePersistentDomain(forName: suite)
+    store.set("gemini-live:gemini-4-live", forKey: "liveProvider")
+    #expect(!AppState(store: store).liveVoice)
+    store.set(true, forKey: "voiceOn")
+    let on = AppState(store: store)
+    #expect(on.liveVoice)
+    on.quietSessions = true
+    #expect(!on.liveVoice)
+}
+
+@MainActor
+@Test func legacyVivicLivePreferenceMigratesToQwenRealtime() {
+    let suite = "ai.freefall.app.qwen-migration-tests"
+    let store = UserDefaults(suiteName: suite)!
+    store.removePersistentDomain(forName: suite)
+    defer { store.removePersistentDomain(forName: suite) }
+    store.set("vivic:duplex-live-1", forKey: "liveProvider")
+    let restored = AppState(store: store)
+    #expect(restored.liveProvider == LiveProviders.qwenRealtime)
+    #expect(!restored.liveVoice)
+}
+
+/// Tests run in parallel: each passes its own store, and the global
+/// `AppState.store` is neither read nor written by that state.
+@MainActor
+@Test func anInjectedStoreIsTheOnlyOneTheStateReadsAndWrites() {
+    let suite = "ai.freefall.app.injected-store-tests"
+    guard let store = UserDefaults(suiteName: suite) else { return }
+    store.removePersistentDomain(forName: suite)
+    defer { store.removePersistentDomain(forName: suite) }
+    let marker = "injected-\(UUID().uuidString)"
+    store.set(marker, forKey: "brainURL")
+    let state = AppState(store: store)
+    #expect(state.brainURL == marker)
+    state.model = marker
+    #expect(store.string(forKey: "model") == marker)
+    #expect(AppState.store.string(forKey: "model") != marker)
+}
+
+@Test func demoLineDoesNotPromiseNothingLeavesTheMac() {
+    #expect(OnboardingView.demoLine.hasPrefix("Demo runs on this Mac and never acts."))
+    #expect(!OnboardingView.demoLine.contains("Nothing leaves"))
+}
+
+@MainActor
+@Test func singleDeepSeekKeySavesAndReopensWithDriveAndTextOnlyLive() {
+    let state = onboardingState()
+    var writes: [String] = []
+    state.keyIsSaved = { writes.contains($0) }
+    state.saveKey = { value, account in
+        #expect(value == "shared")
+        writes.append(account)
+        return true
+    }
+    state.ensureBrain = { _, _ in }
+    state.driveConsent = false
+    state.mode = .background
+    let ok = state.saveSimpleConnection(visionURL: "", visionModel: "", visionKey: nil,
+                                        visionMode: .dashScope, dashScopeKey: " shared ")
+    #expect(ok && writes == ["DASHSCOPE_API_KEY"])
+    #expect(state.provider == "DashScope" && state.providerSpec == "dashscope:qwen4-max")
+    #expect(state.driveConsent && state.mode == .drive && state.disclosureAccepted)
+    #expect(!state.needsSimpleSetup && state.onboarded)
+    #expect(!state.liveVoice && state.liveProvider == LiveProviders.qwenRealtime)
+    let restored = AppState(store: state.defaults)
+    restored.keyIsSaved = state.keyIsSaved
+    #expect(restored.providerSpec == "dashscope:qwen4-max" && !restored.needsSimpleSetup)
+}
+
+@MainActor
+@Test func gatewayAndDashScopeKeysReachTheBrainIndependently() {
+    let state = onboardingState()
+    var stored: [String: String] = [:]
+    state.keyIsSaved = { stored[$0] != nil }
+    state.saveKey = { stored[$1] = $0; return true }
+    state.brainKeys = { accounts in stored.filter { accounts.contains($0.key) } }
+    state.ensureBrain = { _, _ in }
+    let ok = state.saveSimpleConnection(visionURL: " https://vision.example.org/v1 ", visionModel: "", visionKey: "vision",
+                                        visionMode: .gateway, dashScopeKey: "bailian")
+    #expect(ok && state.provider == "OpenAI-Compatible" && state.model == "qwen4-max")
+    #expect(state.openaiCompatibleBaseURL == "https://vision.example.org/v1")
+    let env = BrainLaunch.childEnvironment(base: [:], keys: state.brainKeys(state.keyAccountsForBrain))
+    #expect(env["OPENAI_COMPATIBLE_API_KEY"] == "vision")
+    #expect(env["DASHSCOPE_API_KEY"] == "bailian")
+    #expect(state.disclosureAccepted && state.shownRecipients.contains("Alibaba Cloud"))
+    #expect(!state.needsSimpleSetup)
+    stored["DASHSCOPE_API_KEY"] = nil
+    #expect(state.needsSimpleSetup)  // realtime Bailian key is required
+}
